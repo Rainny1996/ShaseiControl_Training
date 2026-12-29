@@ -24,8 +24,14 @@ jobs:
       - name: Generate project
         run: |
           xcodebuild -version
-          brew install xcodegen
-          xcodegen generate
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL --retry 3 --max-time 60 -o "$archive" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          printf '%s  %s\n' 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
       - name: Build unsigned device IPA
         env:
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}

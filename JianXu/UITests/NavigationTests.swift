@@ -18,8 +18,10 @@ final class NavigationTests: XCTestCase {
         app.switches["recovery-code-recorded"].tap()
         app.buttons["确认并打开资料库"].tap()
 
-        let settings = app.tabBars.buttons["设置"]
-        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        let homeReady = app.staticTexts["library-home-ready"]
+        XCTAssertTrue(homeReady.waitForExistence(timeout: 30), "解锁后未出现首页资料库")
+        let settings = app.buttons["tab-settings"]
+        XCTAssertTrue(settings.isHittable, "首页已出现，但设置入口不可点击")
         settings.tap()
         let configuration = app.textFields["configuration-name"]
         XCTAssertTrue(configuration.waitForExistence(timeout: 5))
@@ -31,7 +33,7 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(app.staticTexts["配置已保存。"].waitForExistence(timeout: 5))
         app.buttons["进入演示"].tap()
         XCTAssertTrue(app.staticTexts["演示资料"].waitForExistence(timeout: 5))
-        app.tabBars.buttons["历史"].tap()
+        app.buttons["tab-history"].tap()
         XCTAssertTrue(app.staticTexts["个人训练"].waitForExistence(timeout: 5))
         app.buttons["退出演示"].tap()
         settings.tap()
@@ -43,7 +45,8 @@ final class NavigationTests: XCTestCase {
         password.tap()
         password.typeText("Testpass123")
         app.buttons["解锁"].tap()
-        XCTAssertTrue(settings.waitForExistence(timeout: 15))
+        XCTAssertTrue(homeReady.waitForExistence(timeout: 30), "重启解锁后未出现首页资料库")
+        XCTAssertTrue(settings.isHittable, "重启解锁后设置入口不可点击")
         settings.tap()
         XCTAssertTrue(configuration.waitForExistence(timeout: 5))
         XCTAssertEqual(configuration.value as? String, expected)

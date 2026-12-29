@@ -149,12 +149,15 @@ import SwiftUI
                 .padding(12)
                 .background(tint.opacity(0.1))
             }
-            TabView(selection: $tab) {
+            Group {
+              switch tab {
+              case .home:
                 NavigationStack {
                     List {
                         Section {
                             Text(snapshot?.configurationName ?? "默认配置").font(.headline)
                             Text("本机资料库").foregroundStyle(.secondary)
+                                .accessibilityIdentifier("library-home-ready")
                         } header: {
                             Text("当前配置")
                         }
@@ -168,7 +171,8 @@ import SwiftUI
                         }
                     }.navigationTitle("间序")
                     .toolbar { lockButton }
-                }.tabItem { Label("首页", systemImage: "house") }.tag(Tab.home)
+                }
+              case .history:
                 NavigationStack {
                     List {
                         if let entries = snapshot?.entries, !entries.isEmpty {
@@ -184,13 +188,15 @@ import SwiftUI
                         }
                     }.navigationTitle("历史")
                     .toolbar { lockButton }
-                }.tabItem { Label("历史", systemImage: "clock") }.tag(Tab.history)
+                }
+              case .analysis:
                 NavigationStack {
                     ContentUnavailableView("暂无趋势", systemImage: "chart.xyaxis.line",
                                            description: Text("积累训练记录后查看。"))
                         .navigationTitle("分析")
                         .toolbar { lockButton }
-                }.tabItem { Label("分析", systemImage: "chart.xyaxis.line") }.tag(Tab.analysis)
+                }
+              case .settings:
                 NavigationStack {
                     Form {
                         Section("训练配置") {
@@ -209,9 +215,34 @@ import SwiftUI
                         }
                     }.navigationTitle("设置")
                     .toolbar { lockButton }
-                }.tabItem { Label("设置", systemImage: "gearshape") }.tag(Tab.settings)
+                }
+              }
             }
+            Divider()
+            HStack(spacing: 0) {
+                navigationButton(.home, title: "首页", icon: "house", id: "home")
+                navigationButton(.history, title: "历史", icon: "clock", id: "history")
+                navigationButton(.analysis, title: "分析", icon: "chart.xyaxis.line", id: "analysis")
+                navigationButton(.settings, title: "设置", icon: "gearshape", id: "settings")
+            }
+            .padding(.horizontal, 8)
+            .background(.background)
         }
+    }
+
+    private func navigationButton(_ target: Tab, title: String, icon: String, id: String) -> some View {
+        Button { tab = target } label: {
+            VStack(spacing: 3) {
+                Image(systemName: icon)
+                Text(title).font(.caption)
+            }
+            .frame(maxWidth: .infinity, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(tab == target ? tint : Color.secondary)
+        .accessibilityIdentifier("tab-" + id)
+        .accessibilityAddTraits(tab == target ? .isSelected : [])
     }
 
     private var lockButton: some ToolbarContent {
@@ -279,7 +310,11 @@ import SwiftUI
                 let result = try await action()
                 let available = await library.exists()
                 exists = available
-                guard revision == request, phase == .active else { return }
+                guard revision == request else { return }
+                guard phase == .active else {
+                    busy = false
+                    return
+                }
                 session = result
                 configuration = result.snapshot.configurationName
                 recovering = false

@@ -35,6 +35,8 @@ struct ProbeFile: FileDocument {
     @State private var exported: ProbeFile?
     @State private var exporting = false
     @State private var importing = false
+    @State private var selectedBackup: Data?
+    @State private var importStatus = "尚未选择文件。"
     @State private var training = true
     @State private var runningSince: TimeInterval?
     @AppStorage("probe.elapsed") private var elapsed: Double = 0
@@ -62,6 +64,9 @@ struct ProbeFile: FileDocument {
                         password = ""
                         backupPassword = ""
                         lock()
+                        selectedBackup = nil
+                        importStatus = "尚未选择文件。"
+                        message = "已锁定。请输入测试库密码重新读取。"
                     }
                     Button("单独测试 Face ID") { testFaceID() }
                     Text(authentication)
@@ -81,8 +86,11 @@ struct ProbeFile: FileDocument {
                 }
                 Section("加密文件校验与恢复") {
                     if fixture == nil { SecureField("独立测试备份密码", text: $backupPassword) }
-                    Button("选文件并核验虚构样本") { importing = true }
-                    Text("先填备份密码。若需要写入新安装，同时填写测试库密码。已有本机样本时仅核对，不覆盖。")
+                    Button("选择备份文件") { importing = true }
+                    Text(importStatus)
+                    Button("核验或恢复选中的文件") { verifyBackup() }
+                        .disabled(selectedBackup == nil || backupPassword.isEmpty)
+                    Text("已有本机样本时只校验。空库恢复前，请在上方输入新测试库密码。")
                 }
                 Section("音频输出探针") {
                     Text(audio.route)
@@ -133,6 +141,12 @@ struct ProbeFile: FileDocument {
         }
         .onChange(of: phase) { _, newPhase in
             if newPhase != .active { lock() }
+            if newPhase == .background {
+                password = ""
+                backupPassword = ""
+                selectedBackup = nil
+                importStatus = "尚未选择文件。"
+            }
             if newPhase == .background, recordedTraining { freeze() }
         }
         .onReceive(Timer.publish(every: 5, on: .main, in: .common).autoconnect()) { _ in
@@ -147,10 +161,14 @@ struct ProbeFile: FileDocument {
             if case .success = result { message = "测试文件已导出。" }
             else { message = "测试文件未导出。" }
         }
-        .fileImporter(isPresented: $importing, allowedContentTypes: [.data]) { result in
-            do { try inspect(try result.get()) }
-            catch { message = "没有导入记录。文件、密码或写入失败，也可能已取消。" }
-            backupPassword = ""
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.item]) { result in
+            do {
+                selectedBackup = try readBackup(try result.get())
+                importStatus = "已选中文件。输入备份密码后点击核验。"
+            } catch {
+                selectedBackup = nil
+                importStatus = "无法读取所选文件。请确认文件已下载、大小不超过 1 MB。"
+            }
         }
     }
 
@@ -217,24 +235,45 @@ struct ProbeFile: FileDocument {
         }
     }
 
-    private func inspect(_ url: URL) throws {
+    private func readBackup(_ url: URL) throws -> Data {
         let scoped = url.startAccessingSecurityScopedResource()
-        defer {
-            if scoped { url.stopAccessingSecurityScopedResource() }
-            password = ""
-        }
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        let values = try url.resourceValues(forKeys: [.isRegularFileKey])
+        guard values.isRegularFile == true else { throw FixtureVault.Failure.invalid }
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
         let contents = try handle.read(upToCount: 1_048_577) ?? Data()
-        let imported = try FixtureVault.open(Fixture.self, data: contents, password: backupPassword)
+        guard !contents.isEmpty && contents.count <= 1_048_576 else {
+            throw FixtureVault.Failure.invalid
+        }
+        return contents
+    }
+
+    private func verifyBackup() {
+        guard let selectedBackup else { return }
+        defer {
+            password = ""
+            backupPassword = ""
+        }
+        let imported: Fixture
+        do {
+            imported = try FixtureVault.open(Fixture.self, data: selectedBackup, password: backupPassword)
+        } catch {
+            importStatus = "校验失败。文件格式、完整性或备份密码无法验证。"
+            return
+        }
         if FileManager.default.fileExists(atPath: targetFile.path) {
-            message = "文件通过校验 · 样本尾号 " + String(imported.marker.uuidString.suffix(8))
+            importStatus = "文件通过校验 · 样本尾号 " + String(imported.marker.uuidString.suffix(8))
         } else if password.isEmpty {
-            message = "文件通过校验。填写新库密码后可在空库恢复。"
+            importStatus = "文件通过校验。填写新测试库密码后可在空库恢复。"
         } else {
-            try save(imported)
-            fixture = imported
-            message = "空库已恢复。请核对样本 ID。"
+            do {
+                try save(imported)
+                fixture = imported
+                importStatus = "空库已恢复。请核对样本 ID。"
+            } catch {
+                importStatus = "文件通过校验，但写入测试库失败。请检查密码长度和文件权限。"
+            }
         }
     }
 

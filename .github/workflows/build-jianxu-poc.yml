@@ -15,7 +15,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15-intel
+    runs-on: macos-26
     defaults:
       run:
         working-directory: POC
@@ -57,8 +57,18 @@ jobs:
             echo "::error::iPhoneOS Release app is missing Info.plist"
             exit 1
           fi
-          if ! lipo -verify_arch arm64 "$app/JianXuProbe"; then
-            echo "::error::iPhoneOS executable is missing arm64"
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          if [[ ! -f "$app/$executable" ]]; then
+            echo "::error::Executable listed in Info.plist is missing"
+            exit 1
+          fi
+          file "$app/$executable"
+          archs=$(xcrun lipo -archs "$app/$executable" 2>&1) || {
+            printf '::error::Cannot inspect executable architectures: %s\n' "$archs"
+            exit 1
+          }
+          if [[ " $archs " != *" arm64 "* ]]; then
+            printf '::error::Expected arm64 in the iPhoneOS executable, found %s\n' "$archs"
             exit 1
           fi
           if [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" != com.jianxu.feasibility ]]; then

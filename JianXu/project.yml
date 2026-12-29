@@ -1,0 +1,26 @@
+name: JianXu
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  JianXu:
+    type: application
+    platform: iOS
+    sources: [App]
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: 间序
+        UILaunchScreen: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jianxu.app
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+schemes:
+  JianXu:
+    build:
+      targets:
+        JianXu: all

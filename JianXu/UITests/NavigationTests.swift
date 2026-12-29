@@ -31,7 +31,11 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(expected?.contains("V01") == true)
         app.buttons["保存配置"].tap()
         XCTAssertTrue(app.staticTexts["配置已保存。"].waitForExistence(timeout: 5))
-        app.buttons["进入演示"].tap()
+        let demo = app.buttons["toggle-demo"]
+        XCTAssertTrue(demo.waitForExistence(timeout: 10), "保存后未找到演示入口")
+        if !demo.isHittable { app.swipeUp() }
+        XCTAssertTrue(demo.isHittable, "保存后演示入口不可点击")
+        demo.tap()
         XCTAssertTrue(app.staticTexts["演示资料"].waitForExistence(timeout: 5))
         app.buttons["tab-history"].tap()
         XCTAssertTrue(app.staticTexts["个人训练"].waitForExistence(timeout: 5))

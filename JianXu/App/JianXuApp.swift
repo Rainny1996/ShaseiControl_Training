@@ -27,6 +27,7 @@ import SwiftUI
     @State private var recovering = false
     @State private var message = ""
     @State private var configuration = ""
+    @FocusState private var configurationFocused: Bool
     @State private var tab: Tab = .home
     @State private var lastInteraction = ContinuousClock().now
 
@@ -202,6 +203,9 @@ import SwiftUI
                         Section("训练配置") {
                             TextField("配置名称", text: $configuration)
                                 .accessibilityIdentifier("configuration-name")
+                                .focused($configurationFocused)
+                                .submitLabel(.done)
+                                .onSubmit { saveConfiguration() }
                                 .onChange(of: configuration) { _, _ in lastInteraction = ContinuousClock().now }
                             Button("保存配置") { saveConfiguration() }
                                 .disabled(busy || configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -211,9 +215,12 @@ import SwiftUI
                             Button(demo == nil ? "进入演示" : "退出演示") {
                                 switchDemo(demo == nil)
                             }.disabled(busy)
+                            .accessibilityIdentifier("toggle-demo")
                             Button("立即锁定") { lock() }
                         }
-                    }.navigationTitle("设置")
+                    }
+                    .scrollDismissesKeyboard(.interactively)
+                    .navigationTitle("设置")
                     .toolbar { lockButton }
                 }
               }
@@ -352,6 +359,7 @@ import SwiftUI
             message = "请输入 1 到 80 个字符的配置名。"
             return
         }
+        configurationFocused = false
         lastInteraction = ContinuousClock().now
         if var demo {
             demo.configurationName = name

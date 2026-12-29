@@ -1,5 +1,6 @@
 import AVFoundation
 import Combine
+import UIKit
 
 @MainActor final class TrainingVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var enabled = false
@@ -36,7 +37,8 @@ import Combine
     }
 
     func speak(_ text: String, ifIdle: Bool = false) {
-        guard enabled, !ifIdle || current == nil else { return }
+        guard UIApplication.shared.applicationState == .active,
+              enabled, !ifIdle || current == nil else { return }
         stop()
         do {
             try audio.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -73,7 +75,7 @@ import Combine
         guard current != nil || sessionActive else { return }
         current = nil
         outputIDs = []
-        if speech.isSpeaking { speech.stopSpeaking(at: .immediate) }
+        speech.stopSpeaking(at: .immediate)
         if sessionActive {
             sessionActive = false
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)

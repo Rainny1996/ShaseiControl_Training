@@ -44,6 +44,7 @@ struct ProbeFile: FileDocument {
     @AppStorage("probe.training") private var recordedTraining = true
     @AppStorage("probe.activityStart") private var activityStart: Double = 0
     @StateObject private var health = HealthProbe()
+    @State private var healthDay = Calendar.current.date(byAdding: .day, value: -1, to: Date()) ?? Date()
 
     private var targetFile: URL {
         URL.applicationSupportDirectory.appendingPathComponent("jianxu-probe.dat")
@@ -132,7 +133,9 @@ struct ProbeFile: FileDocument {
                 SaveRecoveryProbe()
                 DurableDraftProbe()
                 Section("HealthKit 只读探针") {
-                    Button("请求授权并查询") { health.run() }.disabled(health.busy)
+                    DatePicker("对照日期", selection: $healthDay, displayedComponents: .date)
+                        .disabled(health.busy)
+                    Button("查询指定日期的健康汇总") { health.run(day: healthDay) }.disabled(health.busy)
                     ForEach(health.results, id: \.self) { Text($0) }
                 }
             }

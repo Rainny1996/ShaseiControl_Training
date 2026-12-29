@@ -51,7 +51,7 @@ import HealthKit
                             + "–" + workout.endDate.formatted(date: .omitted, time: .shortened)
                             + " · 记录时长 " + duration.formatted(.number.precision(.fractionLength(1))) + " 分"
                     }
-                    return "(workouts.count) 条，窗口内经过时段去重 (Int(union.rounded())) 秒"
+                    return String(workouts.count) + " 条，窗口内经过时段去重 " + Self.durationText(union)
                         + (details.isEmpty ? "" : "\n" + details.joined(separator: "\n"))
                 }
                 self.samples(sleep, start: previousNoon, end: noon, label: "睡眠") { samples in
@@ -63,7 +63,7 @@ import HealthKit
                     ]
                     let asleep = samples.compactMap { $0 as? HKCategorySample }.filter { values.contains($0.value) }
                     let seconds = Self.unionSeconds(asleep, start: previousNoon, end: noon)
-                    return asleep.isEmpty ? "无已睡分段" : "(Int(seconds.rounded())) 秒 · 已睡区间并集"
+                    return asleep.isEmpty ? "无已睡分段" : Self.durationText(seconds) + " · 已睡区间并集"
                 }
                 self.quantity(steps, label: "步数", unit: .count(), start: start, end: end)
                 self.quantity(energy, label: "活动能量（千卡）", unit: .kilocalorie(), start: start, end: end)
@@ -112,6 +112,12 @@ import HealthKit
             }
         }
         store.execute(query)
+    }
+
+    private static func durationText(_ seconds: TimeInterval) -> String {
+        let total = Int(seconds.rounded())
+        return String(total / 3600) + " 小时 " + String((total % 3600) / 60)
+            + " 分 " + String(total % 60) + " 秒"
     }
 
     private static func unionSeconds(_ samples: [HKSample], start: Date, end: Date) -> TimeInterval {

@@ -130,6 +130,7 @@ struct ProbeFile: FileDocument {
                 }
                 BackupFolderProbe()
                 SaveRecoveryProbe()
+                DurableDraftProbe()
                 ShortcutSummaryProbe()
                 Section("HealthKit 只读探针") {
                     Button("请求授权并查询") { health.run() }.disabled(health.busy)

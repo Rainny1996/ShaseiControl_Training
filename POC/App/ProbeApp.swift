@@ -101,7 +101,17 @@ struct ProbeFile: FileDocument {
                         speaker = false
                         headsetConfirmed = false
                     }
-                    Button("停止") { audio.stop() }
+                    Button("试听并排队第二句") {
+                        if headsetConfirmed || speaker {
+                            audio.play(allowSpeaker: speaker, allowHeadset: headsetConfirmed, queueProbe: true)
+                        }
+                        speaker = false
+                        headsetConfirmed = false
+                    }
+                    Button("停止并清空待播") {
+                        audio.stop()
+                        audio.result = "已停止并清空待播。"
+                    }
                     Text(audio.result)
                 }
                 Section("计时探针") {
@@ -119,6 +129,8 @@ struct ProbeFile: FileDocument {
                     }
                 }
                 BackupFolderProbe()
+                SaveRecoveryProbe()
+                ShortcutSummaryProbe()
                 Section("HealthKit 只读探针") {
                     Button("请求授权并查询") { health.run() }.disabled(health.busy)
                     ForEach(health.results, id: \.self) { Text($0) }

@@ -44,7 +44,7 @@ import Combine
         personalOutput = !outputs.isEmpty && outputs.allSatisfy { privatePorts.contains($0.portType) }
     }
 
-    func play(allowSpeaker: Bool, allowHeadset: Bool) {
+    func play(allowSpeaker: Bool, allowHeadset: Bool, queueProbe: Bool = false) {
         stop()
         do {
             try session.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -70,6 +70,13 @@ import Combine
             speaking = true
             result = "播放中 · " + voice.name
             synth.speak(phrase)
+            if queueProbe {
+                let pending = AVSpeechUtterance(string: "待播标记：第二句。")
+                pending.voice = voice
+                utterance = pending
+                result = "正在播放第一句，第二句已排队。"
+                synth.speak(pending)
+            }
         } catch {
             stop()
             result = "音频会话启动失败。"

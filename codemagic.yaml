@@ -1,0 +1,106 @@
+workflows:
+  jianxu-v01-unsigned:
+    name: JianXu v0.1 unsigned IPA
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    environment:
+      xcode: latest
+    scripts:
+      - name: Verify local library
+        working_directory: JianXu
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
+          mkdir -p "$RUNNER_TEMP"
+          xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift Checks/LibraryChecks.swift -o "$RUNNER_TEMP/jianxu-checks"
+          "$RUNNER_TEMP/jianxu-checks"
+      - name: Generate project
+        working_directory: JianXu
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
+          mkdir -p "$RUNNER_TEMP"
+          xcodebuild -version
+          set -euo pipefail
+          archive="$RUNNER_TEMP/xcodegen.zip"
+          curl -fsSL --retry 3 --max-time 60 -o "$archive" \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          printf '%s  %s\n' 85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b "$archive" | shasum -a 256 -c -
+          unzip -q "$archive" -d "$RUNNER_TEMP"
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
+          "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Verify unlocked navigation on iPhone simulator
+        working_directory: JianXu
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
+          mkdir -p "$RUNNER_TEMP"
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) if ".iOS-" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          xcodebuild test -project JianXu.xcodeproj -scheme JianXu \
+            -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/jianxu-ui" -parallel-testing-enabled NO \
+            2>&1 | tee ui-test.log || {
+              grep -E 'error:|Assertion Failure|failed $?' ui-test.log | tail -15 | while IFS= read -r line; do
+                printf '::error::%s\n' "$line"
+              done || true
+              exit 1
+            }
+      - name: Compile unsigned device app
+        working_directory: JianXu
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
+          mkdir -p "$RUNNER_TEMP"
+          BUILD_NUMBER="${BUILD_NUMBER:-1}"
+          set -euo pipefail
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          xcodebuild build -project JianXu.xcodeproj -scheme JianXu \
+            -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/jianxu-build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            2>&1 | tee build.log || {
+              grep -E 'error:|fatal error:|xcodebuild:' build.log | head -12 | while IFS= read -r line; do
+                printf '::error::%s\n' "$line"
+              done || true
+              exit 1
+            }
+      - name: Validate arm64 bundle and package IPA
+        working_directory: JianXu
+        script: |
+          set -euo pipefail
+          export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
+          mkdir -p "$RUNNER_TEMP"
+          set -euo pipefail
+          app="$RUNNER_TEMP/jianxu-build/Build/Products/Release-iphoneos/JianXu.app"
+          if ! test -f "$app/Info.plist"; then
+            echo "::error::iPhoneOS Release app is missing Info.plist"
+            exit 1
+          fi
+          executable=$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$app/Info.plist")
+          if [[ ! -f "$app/$executable" ]]; then
+            echo "::error::Executable listed in Info.plist is missing"
+            exit 1
+          fi
+          file "$app/$executable"
+          archs=$(xcrun lipo -archs "$app/$executable" 2>&1) || {
+            printf '::error::Cannot inspect executable architectures: %s\n' "$archs"
+            exit 1
+          }
+          if [[ " $archs " != *" arm64 "* ]]; then
+            printf '::error::Expected arm64 in the iPhoneOS executable, found %s\n' "$archs"
+            exit 1
+          fi
+          if [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" != com.jianxu.app ]]; then
+            echo "::error::Unexpected POC application bundle identifier"
+            exit 1
+          fi
+          mkdir -p Payload
+          cp -R "$app" Payload/
+          zip -qr JianXu.ipa Payload
+          unzip -t JianXu.ipa
+    artifacts:
+      - JianXu/JianXu.ipa
+      - JianXu/build.log
+      - JianXu/ui-test.log

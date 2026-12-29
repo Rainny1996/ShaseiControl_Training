@@ -1,6 +1,6 @@
 workflows:
-  jianxu-v01-unsigned:
-    name: JianXu v0.1 unsigned IPA
+  jianxu-v02-unsigned:
+    name: JianXu v0.2 unsigned IPA
     instance_type: mac_mini_m2
     max_build_duration: 30
     environment:
@@ -12,7 +12,7 @@ workflows:
           set -euo pipefail
           export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
           mkdir -p "$RUNNER_TEMP"
-          xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift Checks/LibraryChecks.swift -o "$RUNNER_TEMP/jianxu-checks"
+          xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift App/TrainingTimeline.swift Checks/LibraryChecks.swift -o "$RUNNER_TEMP/jianxu-checks"
           "$RUNNER_TEMP/jianxu-checks"
       - name: Generate project
         working_directory: JianXu

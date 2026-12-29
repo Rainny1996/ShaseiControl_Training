@@ -61,6 +61,49 @@ import Foundation
         }
         let reopened = try await restarted.unlock(password: newPassword)
         try check(reopened.snapshot == snapshot, "new password failed to restore saved state")
+        try await verifyTraining(store: restarted, key: reopened.key)
         print("PASS: onboarding, wrong credentials, reopen, snapshot consistency, demo isolation, recovery rotation")
+    }
+
+    private static func verifyTraining(store: LocalLibrary, key: Data) async throws {
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var item = TrainingTimeline(date: start, configuration: "计时用例")
+        item.addElapsed(260)
+        item.switchPhase()
+        item.addElapsed(70)
+        item.switchPhase()
+        item.addElapsed(100)
+        let stop = start.addingTimeInterval(430)
+        item.interrupt(at: stop)
+        item.interrupt(at: stop.addingTimeInterval(20))
+        try check(!item.canResume(at: stop.addingTimeInterval(1_800)), "30 minute cutoff admitted")
+        try check(item.resume(at: stop.addingTimeInterval(120)), "valid resume rejected")
+        item.addElapsed(95)
+        item.switchPhase()
+        item.addElapsed(85)
+        item.switchPhase()
+        item.addElapsed(150)
+        item.switchPhase()
+        item.addElapsed(100)
+        item.switchPhase()
+        item.addElapsed(180)
+        try check(item.effectiveSeconds == 1_040 && item.totalInterruption == 120,
+                  "T1 duration mismatch")
+        try check(item.recoveryCount == 3 && item.rounds.count == 4,
+                  "T1 count mismatch")
+        let checkpoint = TrainingCheckpoint(timeline: item, savedAt: start.addingTimeInterval(1_160))
+        let stored = try await store.checkpointTraining(checkpoint, key: key)
+        guard let pending = stored.snapshot.trainingDraft else {
+            throw CheckFailure.expectation("missing saved draft")
+        }
+        var recovered = pending.restored()
+        try check(recovered.id == item.id && recovered.effectiveSeconds == 1_040 && recovered.phase == .interrupted,
+                  "draft recovery accrued time or changed identity")
+        recovered.finish(at: checkpoint.savedAt, ending: .marked)
+        let saved = try await store.completeTraining(recovered, save: true, key: key)
+        let retried = try await store.completeTraining(recovered, save: true, key: key)
+        try check(saved.snapshot == retried.snapshot && retried.snapshot.trainingDraft == nil
+                  && retried.snapshot.entries.filter { $0.id == item.id }.count == 1,
+                  "retry duplicated a record or left draft")
     }
 }

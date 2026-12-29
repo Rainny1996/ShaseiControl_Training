@@ -29,6 +29,13 @@ import SwiftUI
     @State private var configuration = ""
     @FocusState private var configurationFocused: Bool
     @State private var tab: Tab = .home
+    @StateObject private var coach = TrainingController()
+    @StateObject private var voice = TrainingVoice()
+    @State private var trainingOpen = false
+    @State private var trainingSaving = false
+    @State private var trainingNotice = ""
+    @State private var trainingWrite: Task<Void, Never>?
+    @State private var lastCheckpoint: TimeInterval = 0
     @State private var lastInteraction = ContinuousClock().now
 
     private var snapshot: LibrarySnapshot? { demo ?? session?.snapshot }
@@ -45,6 +52,10 @@ import SwiftUI
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.background)
                 .accessibilityLabel("间序已遮挡")
+            } else if unlocked && trainingOpen {
+                TrainingScreen(coach: coach, voice: voice, configuration: snapshot?.configurationName ?? "默认配置",
+                               notice: trainingNotice, saving: trainingSaving,
+                               checkpoint: checkpointTraining, close: closeTraining, conclude: concludeTraining)
             } else if unlocked {
                 libraryTabs
                     .background(InteractionObserver {
@@ -58,12 +69,20 @@ import SwiftUI
         .tint(tint)
         .task {
             exists = await library.exists()
+            voice.onInterruption = {
+                if coach.interrupt() { checkpointTraining() }
+            }
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                if unlocked, lastInteraction.duration(to: ContinuousClock().now) >= .seconds(60) { lock() }
+                let activeTraining = coach.timeline.map { $0.phase == .practice || $0.phase == .adjustment } ?? false
+                if unlocked, activeTraining, phase == .active, coach.uptime - lastCheckpoint >= 5 {
+                    checkpointTraining()
+                }
+                if unlocked, !activeTraining, lastInteraction.duration(to: ContinuousClock().now) >= .seconds(60) { lock() }
             }
         }
         .onChange(of: phase) { _, next in
+            if next != .active { voice.stop() }
             if next == .background { lock() }
             if next == .active, !unlocked {
                 Task { exists = await library.exists() }
@@ -162,6 +181,11 @@ import SwiftUI
                         } header: {
                             Text("当前配置")
                         }
+                        Section {
+                            Button(coach.timeline == nil && snapshot?.trainingDraft == nil ? "开始停动训练" : "查看上次草稿") {
+                                openTraining()
+                            }.disabled(busy)
+                        }
                         if demo == nil {
                             Section {
                                 Button("查看演示") { switchDemo(true) }.disabled(busy)
@@ -178,10 +202,16 @@ import SwiftUI
                     List {
                         if let entries = snapshot?.entries, !entries.isEmpty {
                             ForEach(entries) { entry in
-                                HStack {
-                                    Text(entry.title)
-                                    Spacer()
-                                    Text(entry.date, style: .date).foregroundStyle(.secondary)
+                                if let training = entry.training {
+                                    DisclosureGroup {
+                                        Text(training.configuration)
+                                        Text("有效总时长 " + TrainingScreen.duration(training.effectiveSeconds))
+                                        if let ending = training.ending { Text(ending.rawValue) }
+                                    } label: {
+                                        HStack { Text(entry.title); Spacer(); Text(entry.date, style: .date) }
+                                    }
+                                } else {
+                                    HStack { Text(entry.title); Spacer(); Text(entry.date, style: .date) }
                                 }
                             }
                         } else {
@@ -260,6 +290,11 @@ import SwiftUI
 
     private func switchDemo(_ enable: Bool) {
         guard !busy else { return }
+        if demo == nil && session?.snapshot.trainingDraft != nil {
+            message = "请先处理本机训练草稿。"
+            tab = .settings
+            return
+        }
         demo = enable ? .demonstration : nil
         configuration = snapshot?.configurationName ?? ""
         message = ""
@@ -314,6 +349,7 @@ import SwiftUI
         let request = revision
         Task {
             do {
+                await trainingWrite?.value
                 let result = try await action()
                 let available = await library.exists()
                 exists = available
@@ -386,6 +422,86 @@ import SwiftUI
         }
     }
 
+    private func openTraining() {
+        guard !busy else { return }
+        voice.reset()
+        if coach.timeline == nil, let draft = snapshot?.trainingDraft { coach.restore(draft) }
+        trainingNotice = ""
+        trainingOpen = true
+        lastInteraction = ContinuousClock().now
+    }
+
+    private func closeTraining() {
+        guard coach.timeline == nil else { return }
+        voice.reset()
+        trainingOpen = false
+        lastInteraction = ContinuousClock().now
+    }
+
+    private func checkpointTraining() {
+        guard !trainingSaving, let checkpoint = coach.checkpoint() else { return }
+        lastInteraction = ContinuousClock().now
+        lastCheckpoint = coach.uptime
+        if var demo {
+            demo.trainingDraft = checkpoint
+            self.demo = demo
+            return
+        }
+        guard let key = session?.key else { return }
+        queueTrainingWrite(final: false) {
+            try await library.checkpointTraining(checkpoint, key: key)
+        }
+    }
+
+    private func concludeTraining(_ save: Bool) {
+        guard !trainingSaving, let timeline = coach.timeline else { return }
+        if var demo {
+            demo.trainingDraft = nil
+            if save {
+                demo.entries.insert(.init(id: timeline.id, date: timeline.started,
+                                          title: "个人训练", training: timeline), at: 0)
+            }
+            self.demo = demo
+            finishTrainingUI(save)
+            return
+        }
+        guard let key = session?.key else { return }
+        trainingSaving = true
+        queueTrainingWrite(final: true, save: save) {
+            try await library.completeTraining(timeline, save: save, key: key)
+        }
+    }
+
+    private func queueTrainingWrite(final: Bool, save: Bool = false,
+                                    _ operation: @escaping () async throws -> LocalLibrary.Session) {
+        let prior = trainingWrite
+        let request = revision
+        trainingWrite = Task {
+            await prior?.value
+            do {
+                let updated = try await operation()
+                guard revision == request else { return }
+                session = updated
+                trainingNotice = ""
+                if final { finishTrainingUI(save) }
+            } catch {
+                guard revision == request else { return }
+                trainingSaving = false
+                trainingNotice = "本次写入未完成。内容仍可重试；请先保留应用。"
+            }
+        }
+    }
+
+    private func finishTrainingUI(_ save: Bool) {
+        coach.reset()
+        voice.reset()
+        trainingOpen = false
+        trainingSaving = false
+        trainingNotice = ""
+        lastInteraction = ContinuousClock().now
+        tab = save ? .history : .home
+    }
+
     private func clearCredentialProposal() {
         proposedCode = nil
         codeRecorded = false
@@ -400,6 +516,13 @@ import SwiftUI
     }
 
     private func lock() {
+        voice.stop()
+        if coach.interrupt() { checkpointTraining() }
+        coach.reset()
+        voice.reset()
+        trainingOpen = false
+        trainingSaving = false
+        trainingNotice = ""
         revision += 1
         session = nil
         demo = nil

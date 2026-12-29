@@ -6,10 +6,12 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
         var id: UUID
         var date: Date
         var title: String
+        var training: TrainingTimeline? = nil
     }
 
     var configurationName = "默认配置"
     var entries: [Entry] = []
+    var trainingDraft: TrainingCheckpoint? = nil
 
     static let demonstration = Self(configurationName: "演示配置", entries: [
         Entry(id: UUID(), date: Date(timeIntervalSince1970: 1_775_000_000), title: "个人训练"),
@@ -86,6 +88,45 @@ actor LocalLibrary {
                             recoveryKey: archive.recoveryKey,
                             snapshot: seal(snapshot, key: session.key)))
         return Session(key: session.key, snapshot: snapshot)
+    }
+
+    func checkpointTraining(_ checkpoint: TrainingCheckpoint, key: Data) throws -> Session {
+        try updateTraining(key: key) { snapshot in
+            guard !snapshot.entries.contains(where: { $0.id == checkpoint.timeline.id }) else { return }
+            guard snapshot.trainingDraft == nil || snapshot.trainingDraft?.timeline.id == checkpoint.timeline.id else {
+                throw Failure.staleSession
+            }
+            snapshot.trainingDraft = checkpoint
+        }
+    }
+
+    func completeTraining(_ timeline: TrainingTimeline, save: Bool, key: Data) throws -> Session {
+        try updateTraining(key: key) { snapshot in
+            guard snapshot.trainingDraft == nil || snapshot.trainingDraft?.timeline.id == timeline.id else {
+                throw Failure.staleSession
+            }
+            if save {
+                guard timeline.phase == .finished else { throw Failure.malformed }
+                if !snapshot.entries.contains(where: { $0.id == timeline.id }) {
+                    snapshot.entries.insert(.init(id: timeline.id, date: timeline.started,
+                                                 title: "个人训练", training: timeline), at: 0)
+                }
+            }
+            snapshot.trainingDraft = nil
+        }
+    }
+
+    private func updateTraining(key: Data, change: (inout LibrarySnapshot) throws -> Void) throws -> Session {
+        let archive = try read()
+        let old = try open(archive.snapshot, key: key)
+        var updated = old
+        try change(&updated)
+        if updated != old {
+            try persist(Archive(version: archive.version, passwordKey: archive.passwordKey,
+                                recoveryKey: archive.recoveryKey,
+                                snapshot: seal(updated, key: key)))
+        }
+        return Session(key: key, snapshot: updated)
     }
 
     private func read() throws -> Archive {

@@ -54,5 +54,20 @@ final class NavigationTests: XCTestCase {
         settings.tap()
         XCTAssertTrue(configuration.waitForExistence(timeout: 5))
         XCTAssertEqual(configuration.value as? String, expected)
+
+        app.buttons["tab-home"].tap()
+        let openTraining = app.buttons["开始停动训练"]
+        XCTAssertTrue(openTraining.waitForExistence(timeout: 5))
+        openTraining.tap()
+        app.buttons["开始第一轮"].tap()
+        XCTAssertTrue(app.buttons["停下来"].waitForExistence(timeout: 5))
+        app.buttons["停下来"].tap()
+        XCTAssertTrue(app.staticTexts["调节与观察"].waitForExistence(timeout: 5))
+        app.buttons["继续"].tap()
+        app.buttons["结束训练"].tap()
+        let save = app.buttons["保存并退出"]
+        XCTAssertTrue(save.waitForExistence(timeout: 5))
+        save.tap()
+        XCTAssertTrue(app.staticTexts["个人训练"].waitForExistence(timeout: 5))
     }
 }

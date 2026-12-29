@@ -1,0 +1,29 @@
+name: JianXuProbe
+options:
+  deploymentTarget:
+    iOS: "17.0"
+targets:
+  JianXuProbe:
+    type: application
+    platform: iOS
+    sources:
+      - App
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleDisplayName: 间序验证
+        UILaunchScreen: {}
+        NSFaceIDUsageDescription: 验证当前安装环境是否支持人脸识别。
+        NSHealthShareUsageDescription: 仅经你主动授权，验证四类健康数据是否可读取。
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jianxu.feasibility
+        TARGETED_DEVICE_FAMILY: "1"
+        SWIFT_VERSION: "5.0"
+        MARKETING_VERSION: "0.1"
+        CURRENT_PROJECT_VERSION: "1"
+schemes:
+  JianXuProbe:
+    build:
+      targets:
+        JianXuProbe: all

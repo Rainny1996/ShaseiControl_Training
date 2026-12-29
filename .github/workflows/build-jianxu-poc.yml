@@ -1,0 +1,57 @@
+name: Build JianXu POC
+
+on:
+  push:
+    branches: [poc/jianxu-ipa]
+  workflow_dispatch:
+    inputs:
+      build_number:
+        description: Build number for upgrade testing
+        default: "1"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: POC
+    steps:
+      - uses: actions/checkout@v4
+      - name: Generate project
+        run: |
+          xcodebuild -version
+          brew install xcodegen
+          xcodegen generate
+      - name: Build unsigned device IPA
+        env:
+          BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
+        run: |
+          set -euo pipefail
+          [[ "$BUILD_NUMBER" =~ ^[1-9][0-9]*$ ]]
+          xcodebuild build -project JianXuProbe.xcodeproj -scheme JianXuProbe \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/jianxu-build" \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
+            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" 2>&1 | tee build.log
+          app="$RUNNER_TEMP/jianxu-build/Build/Products/Release-iphoneos/JianXuProbe.app"
+          test -f "$app/Info.plist"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.jianxu.feasibility
+          mkdir -p Payload
+          cp -R "$app" Payload/
+          zip -qr JianXuProbe.ipa Payload
+          unzip -t JianXuProbe.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JianXuProbe-${{ inputs.build_number || github.run_number }}
+          path: POC/JianXuProbe.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: JianXuProbe-build-log
+          path: POC/build.log
+          if-no-files-found: ignore

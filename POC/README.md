@@ -4,7 +4,7 @@
 
 ## 构建和安装
 
-在项目的 GitHub Actions 页面运行 **Build JianXu POC**。第一次构建填 1，验证覆盖更新时填 2，并保持同一应用标识及安装路径。工作流需要先随变更提交到 GitHub 才能运行。下载工作流产物并解压得到 `JianXuProbe.ipa`，再从现有 LiveContainer 导入。记录实际 iOS 构建、LiveContainer、SideStore、iLoader、耳机型号、构建号及覆盖安装方式。
+推送 `poc/jianxu-ipa` 会触发 **Build JianXu POC**，执行编号用作构建号。工作流可手动运行时也可指定构建号。覆盖更新时先安装较低构建号，再导入较高构建号，始终使用同一应用标识和数据目录。下载工作流产物并解压得到 `JianXuProbe.ipa`，再从现有 LiveContainer 导入。记录实际 iOS 构建、LiveContainer、SideStore、iLoader、耳机型号、构建号及覆盖安装方式。
 
 构建机对 IPA 结构和应用标识做基础检查。安装、签名、有效权限和离线运行须在目标手机核验。`Health.entitlements` 列出 HealthKit 探针所需的基本权限，未签名 IPA 本身不授予权限。读不到时先核对实际签名后的宿主能力。
 

@@ -36,6 +36,20 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
+      - name: Verify unlocked navigation on iPhone simulator
+        timeout-minutes: 15
+        run: |
+          set -euo pipefail
+          device=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; d=json.load(sys.stdin)["devices"]; print(next(x["udid"] for k in sorted(d,reverse=True) if ".iOS-" in k for x in d[k] if x["name"].startswith("iPhone")))')
+          xcodebuild test -project JianXu.xcodeproj -scheme JianXu \
+            -destination "platform=iOS Simulator,id=$device" \
+            -derivedDataPath "$RUNNER_TEMP/jianxu-ui" -parallel-testing-enabled NO \
+            2>&1 | tee ui-test.log || {
+              grep -E 'error:|Assertion Failure|failed $?' ui-test.log | tail -15 | while IFS= read -r line; do
+                printf '::error::%s\n' "$line"
+              done || true
+              exit 1
+            }
       - name: Compile unsigned device app
         env:
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
@@ -92,5 +106,7 @@ jobs:
         if: always()
         with:
           name: JianXu-build-log
-          path: JianXu/build.log
+          path: |
+            JianXu/build.log
+            JianXu/ui-test.log
           if-no-files-found: ignore

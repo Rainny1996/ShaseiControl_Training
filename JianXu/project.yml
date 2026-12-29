@@ -19,8 +19,21 @@ targets:
         SWIFT_VERSION: "5.0"
         MARKETING_VERSION: "0.1"
         CURRENT_PROJECT_VERSION: "1"
+  JianXuUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    sources: [UITests]
+    dependencies:
+      - target: JianXu
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.jianxu.app.uitests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "5.0"
 schemes:
   JianXu:
     build:
       targets:
         JianXu: all
+    test:
+      targets: [JianXuUITests]

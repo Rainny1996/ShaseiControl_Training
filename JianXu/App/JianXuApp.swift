@@ -46,10 +46,10 @@ import SwiftUI
                 .accessibilityLabel("间序已遮挡")
             } else if unlocked {
                 libraryTabs
-                    .simultaneousGesture(TapGesture().onEnded { lastInteraction = ContinuousClock().now })
-                    .simultaneousGesture(DragGesture(minimumDistance: 12).onChanged { _ in
+                    .background(InteractionObserver {
                         lastInteraction = ContinuousClock().now
                     })
+                    .onChange(of: tab) { _, _ in lastInteraction = ContinuousClock().now }
             } else {
                 lockScreen
             }
@@ -96,6 +96,7 @@ import SwiftUI
                     Text("恢复码可以为这台设备上的资料库重设密码。")
                     Text(proposedCode).font(.system(.body, design: .monospaced)).textSelection(.enabled)
                     Toggle("我已妥善保存", isOn: $codeRecorded)
+                        .accessibilityIdentifier("recovery-code-recorded")
                     Button("确认并打开资料库") { commitCredential(proposedCode) }
                         .buttonStyle(.borderedProminent).disabled(!codeRecorded || busy)
                     Button("返回") { clearCredentialProposal() }.disabled(busy)
@@ -107,11 +108,13 @@ import SwiftUI
                             .textInputAutocapitalization(.never).autocorrectionDisabled()
                     }
                     SecureField(recovering ? "新密码" : "应用密码", text: $password)
+                        .accessibilityIdentifier("application-password")
                         .textContentType(exists == false || recovering ? .newPassword : .password)
                         .submitLabel(.go)
                         .onSubmit { primaryCredentialAction() }
                     if exists == false || recovering {
                         SecureField("再次输入密码", text: $confirmation)
+                            .accessibilityIdentifier("confirm-password")
                             .textContentType(.newPassword)
                         Text("至少 6 个字符").font(.footnote).foregroundStyle(.secondary)
                     }
@@ -192,6 +195,7 @@ import SwiftUI
                     Form {
                         Section("训练配置") {
                             TextField("配置名称", text: $configuration)
+                                .accessibilityIdentifier("configuration-name")
                                 .onChange(of: configuration) { _, _ in lastInteraction = ContinuousClock().now }
                             Button("保存配置") { saveConfiguration() }
                                 .disabled(busy || configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)

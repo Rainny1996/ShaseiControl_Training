@@ -32,7 +32,7 @@ jobs:
           unzip -q "$archive" -d "$RUNNER_TEMP"
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" --version
           "$RUNNER_TEMP/xcodegen/bin/xcodegen" generate
-      - name: Build unsigned device IPA
+      - name: Compile unsigned device app
         env:
           BUILD_NUMBER: ${{ inputs.build_number || github.run_number }}
         run: |
@@ -42,11 +42,29 @@ jobs:
             -configuration Release -destination 'generic/platform=iOS' \
             -derivedDataPath "$RUNNER_TEMP/jianxu-build" \
             CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO \
-            CURRENT_PROJECT_VERSION="$BUILD_NUMBER" 2>&1 | tee build.log
+            ARCHS=arm64 ONLY_ACTIVE_ARCH=NO CURRENT_PROJECT_VERSION="$BUILD_NUMBER" \
+            2>&1 | tee build.log || {
+              grep -E 'error:|fatal error:|xcodebuild:' build.log | head -12 | while IFS= read -r line; do
+                printf '::error::%s\n' "$line"
+              done || true
+              exit 1
+            }
+      - name: Validate arm64 bundle and package IPA
+        run: |
+          set -euo pipefail
           app="$RUNNER_TEMP/jianxu-build/Build/Products/Release-iphoneos/JianXuProbe.app"
-          test -f "$app/Info.plist"
-          lipo -verify_arch arm64 "$app/JianXuProbe"
-          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = com.jianxu.feasibility
+          if ! test -f "$app/Info.plist"; then
+            echo "::error::iPhoneOS Release app is missing Info.plist"
+            exit 1
+          fi
+          if ! lipo -verify_arch arm64 "$app/JianXuProbe"; then
+            echo "::error::iPhoneOS executable is missing arm64"
+            exit 1
+          fi
+          if [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" != com.jianxu.feasibility ]]; then
+            echo "::error::Unexpected POC application bundle identifier"
+            exit 1
+          fi
           mkdir -p Payload
           cp -R "$app" Payload/
           zip -qr JianXuProbe.ipa Payload

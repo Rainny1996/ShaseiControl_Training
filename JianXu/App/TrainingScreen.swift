@@ -232,19 +232,29 @@ import SwiftUI
         .buttonStyle(.bordered)
     }
 
-    private func review(_ current: TrainingTimeline) -> some View {
+    private func roundSummary(_ round: TrainingTimeline.Round, number: Int) -> String {
+        let practice = Self.duration(round.practice)
+        let adjustment = round.adjustment.map { Self.duration($0) } ?? "—"
+        return "第 \(number) 轮 · 练习 \(practice) · 调节 \(adjustment)"
+    }
+
+    private func reviewSummary(_ current: TrainingTimeline) -> some View {
         VStack(alignment: .leading, spacing: 16) {
             Text("本次复盘").font(.largeTitle.bold())
             Text("第一轮有效练习时长").foregroundStyle(.secondary)
             Text(Self.duration(current.rounds.first?.practice ?? 0)).font(.title.monospacedDigit())
-            Text("共 " + String(current.rounds.count) + " 轮 · 恢复 " + String(current.recoveryCount) + " 次")
+            Text("共 \(current.rounds.count) 轮 · 恢复 \(current.recoveryCount) 次")
             Text("有效总时长 " + Self.duration(current.effectiveSeconds))
             if let ending = current.ending { Text(ending.rawValue).foregroundStyle(.secondary) }
             ForEach(current.rounds.indices, id: \.self) { index in
-                let item = current.rounds[index]
-                Text("第 " + String(index + 1) + " 轮 · 练习 " + Self.duration(item.practice)
-                     + " · 调节 " + (item.adjustment.map(Self.duration) ?? "—"))
+                Text(roundSummary(current.rounds[index], number: index + 1))
             }
+        }
+    }
+
+    private func review(_ current: TrainingTimeline) -> some View {
+        VStack(alignment: .leading, spacing: 16) {
+            reviewSummary(current)
             primary(saving ? "正在保存…" : "保存并退出") { voice.stop(); conclude(true) }
                 .disabled(saving)
             if coach.undoUntil != nil {

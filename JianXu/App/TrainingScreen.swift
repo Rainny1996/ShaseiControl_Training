@@ -5,13 +5,16 @@ import SwiftUI
     @ObservedObject var voice: TrainingVoice
     let configuration: String
     let preferences: TrainingPreferences
+    let history: [TrainingTimeline]
+    let demo: Bool
     let notice: String
     let saving: Bool
     let checkpoint: () -> Void
     let close: () -> Void
     let conclude: (Bool) -> Void
     @State private var showDiscard = false
-    @State private var lastReminderSlot = 0
+    @State private var condition: PracticeCondition = .unknown
+    @State private var previousSeconds: TimeInterval = 0
     @State private var reminder = 0
 
     var body: some View {
@@ -43,7 +46,7 @@ import SwiftUI
                         .background(.regularMaterial)
                 }
             }
-            .navigationTitle("个人训练")
+            .navigationTitle(demo ? "个人训练 · 演示数据" : "个人训练")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if coach.timeline == nil {
@@ -76,26 +79,43 @@ import SwiftUI
             Button("丢弃", role: .destructive) { voice.stop(); conclude(false) }
         }
         .task {
-            lastReminderSlot = reminderSlot
+            previousSeconds = coach.visibleTimeline()?.phaseSeconds ?? 0
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 coach.refresh()
-                let slot = reminderSlot
-                if slot > lastReminderSlot {
-                    lastReminderSlot = slot
-                    let lines = ["留意一下现在的身体感受。", "和刚才相比，感觉有什么变化？",
-                                 "你感觉自己还有调节的余地吗？"]
-                    voice.speak(lines[reminder % lines.count], ifIdle: true)
-                    reminder += 1
-                }
+                checkReminder()
             }
         }
     }
 
-    private var reminderSlot: Int {
-        guard preferences.reminderSeconds > 0, let current = coach.visibleTimeline(),
-              current.phase == .practice else { return 0 }
-        return Int(current.phaseSeconds) / preferences.reminderSeconds
+    private func checkReminder() {
+        guard let current = coach.visibleTimeline(), current.phase == .practice else { return }
+        let cue = current.dueCue(after: previousSeconds, fallbackInterval: preferences.reminderSeconds)
+        previousSeconds = current.phaseSeconds
+        let available = voice.enabled && preferences.confirmationsOnly != true && preferences.reminderSeconds > 0
+        switch cue {
+        case .ordinary:
+            guard available else { return }
+            let lines = ["身体有没有不自觉地用力？", "现在的呼吸还自然吗？",
+                         "你感觉自己还有调节的余地吗？", "和刚才相比，身体有什么变化？"]
+            voice.speak(lines[reminder % lines.count], ifIdle: true)
+            reminder += 1
+        case .focus:
+            coach.consumeFocus(available: available)
+            checkpoint()
+            guard coach.timeline?.rounds.last?.focus == .requested else { return }
+            let lines = ["现在还能从容地停下来吗？", "留意一下，现在还有多少调节的余地？",
+                         "感受一下，现在是否需要停下来观察一下？",
+                         "和刚开始相比，现在还能轻松地掌握节奏吗？"]
+            let round = current.rounds.count
+            let id = current.id
+            voice.speakFocus(lines[(round - 1) % lines.count]) { started in
+                coach.resolveFocus(sessionID: id, round: round, started: started)
+                checkpoint()
+            }
+        case nil:
+            break
+        }
     }
 
     private var prepare: some View {
@@ -103,6 +123,8 @@ import SwiftUI
             Text("准备").font(.largeTitle.bold())
             Text(configuration).foregroundStyle(.secondary)
             Text("准备时间不计入训练。练习节奏由你决定，可以随时停下。")
+            ReminderPreparation(condition: $condition, history: history, preferences: preferences,
+                                enabled: voice.enabled, demo: demo)
             Toggle("本次开启语音", isOn: $voice.enabled)
                 .onChange(of: voice.enabled) { _, value in if !value { voice.stop() } }
             Toggle("本次允许手机扬声器", isOn: $voice.speakerAllowed)
@@ -112,7 +134,8 @@ import SwiftUI
                 }
             }
             primary("开始第一轮") {
-                coach.start(configuration: configuration)
+                coach.start(configuration: configuration, condition: condition,
+                            history: history, preferences: preferences)
                 announceAndCheckpoint("开始。")
             }
             DisclosureGroup("两种结束方式有什么区别？") {
@@ -184,6 +207,12 @@ import SwiftUI
             }
             .disabled(saving)
             endingButtons.disabled(saving)
+            if current.condition?.comparable == true && current.changedFromRound == nil {
+                Button("标记条件已变化（本轮起停用历史参考）") {
+                    coach.markConditionChange()
+                    checkpoint()
+                }.disabled(saving)
+            }
             Divider()
             Button("丢弃本次训练", role: .destructive) { showDiscard = true }
                 .frame(minHeight: 44)
@@ -204,8 +233,8 @@ import SwiftUI
         VStack(spacing: 14) {
             primary(current.phase == .practice ? "停下来" : "继续") {
                 if coach.toggle() {
-                    let phrase = coach.timeline?.phase == .adjustment
-                        ? "已停下。放松肩膀，留意呼吸。" : "继续。"
+                    let stop = preferences.confirmationsOnly == true ? "已停下。" : "已停下。放松肩膀，留意呼吸。"
+                    let phrase = coach.timeline?.phase == .adjustment ? stop : "继续。"
                     announceAndCheckpoint(phrase)
                 }
             }
@@ -249,6 +278,7 @@ import SwiftUI
             ForEach(current.rounds.indices, id: \.self) { index in
                 Text(roundSummary(current.rounds[index], number: index + 1))
             }
+            ReminderReport(training: current)
         }
     }
 
@@ -279,7 +309,7 @@ import SwiftUI
     }
 
     private func announceAndCheckpoint(_ text: String) {
-        lastReminderSlot = reminderSlot
+        previousSeconds = coach.visibleTimeline()?.phaseSeconds ?? 0
         voice.speak(text)
         checkpoint()
     }

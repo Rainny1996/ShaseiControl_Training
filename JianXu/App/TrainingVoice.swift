@@ -15,6 +15,7 @@ import UIKit
     private let audio = AVAudioSession.sharedInstance()
     private let speech = AVSpeechSynthesizer()
     private var current: AVSpeechUtterance?
+    private var pendingStart: ((Bool) -> Void)?
     private var sessionActive = false
     private var outputIDs: [String] = []
     private var subscriptions = Set<AnyCancellable>()
@@ -45,6 +46,16 @@ import UIKit
     func speak(_ text: String, ifIdle: Bool = false) {
         guard enabled, !ifIdle || current == nil else { return }
         play(text, voiceID: voiceID, allowSpeaker: speakerAllowed)
+    }
+
+    func speakFocus(_ text: String, onStart: @escaping (Bool) -> Void) {
+        guard enabled, current == nil else {
+            onStart(false)
+            return
+        }
+        play(text, voiceID: voiceID, allowSpeaker: speakerAllowed)
+        if current == nil { onStart(false) }
+        else { pendingStart = onStart }
     }
 
     func preview(voiceID: String) {
@@ -96,6 +107,8 @@ import UIKit
 
     func stop() {
         guard current != nil || sessionActive else { return }
+        let callback = pendingStart
+        pendingStart = nil
         previewing = false
         current = nil
         outputIDs = []
@@ -104,6 +117,7 @@ import UIKit
             sessionActive = false
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
         }
+        callback?(false)
     }
 
     private func handle(reason: UInt?, kind: UInt?) {
@@ -115,6 +129,17 @@ import UIKit
             speakerAllowed = false
             status = "音频已停止，恢复后需要再次操作。"
             onInterruption?()
+        }
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       didStart utterance: AVSpeechUtterance) {
+        let id = ObjectIdentifier(utterance)
+        Task { @MainActor [weak self] in
+            guard let self, let current = self.current, ObjectIdentifier(current) == id else { return }
+            let callback = self.pendingStart
+            self.pendingStart = nil
+            callback?(true)
         }
     }
 

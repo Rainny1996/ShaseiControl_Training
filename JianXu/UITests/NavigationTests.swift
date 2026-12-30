@@ -38,7 +38,7 @@ final class NavigationTests: XCTestCase {
         demo.tap()
         XCTAssertTrue(app.staticTexts["演示资料"].waitForExistence(timeout: 5))
         app.buttons["tab-history"].tap()
-        XCTAssertTrue(app.staticTexts["个人训练"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["个人训练"].firstMatch.waitForExistence(timeout: 5))
         app.buttons["退出演示"].tap()
         settings.tap()
         XCTAssertEqual(configuration.value as? String, expected)

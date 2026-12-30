@@ -23,6 +23,7 @@ import Foundation
         let code = UUID().uuidString
         let replacement = UUID().uuidString
         let initial = try await store.create(password: password, recovery: code)
+        try verifyReminders()
         try await rejects("existing library overwritten") {
             _ = try await store.create(password: newPassword, recovery: replacement)
         }
@@ -67,7 +68,128 @@ import Foundation
         let reopened = try await restarted.unlock(password: newPassword)
         try check(reopened.snapshot == snapshot, "new password failed to restore saved state")
         try await verifyTraining(store: restarted, key: reopened.key)
+        try await verifyReminderDraft(store: restarted, key: reopened.key, password: newPassword)
         print("PASS: onboarding, wrong credentials, reopen, snapshot consistency, demo isolation, recovery rotation")
+    }
+
+    private static func verifyReminders() throws {
+        let old = try JSONDecoder().decode(TrainingPreferences.self,
+            from: Data(#"{"alwaysShowTime":false,"reminderSeconds":60,"voiceID":""}"#.utf8))
+        try check(old.adaptive != true && old.confirmationsOnly != true, "legacy options changed")
+        let demo = LibrarySnapshot.demonstration
+        let history = demo.entries.compactMap(\.training)
+        let now = Date()
+        let prefs = TrainingPreferences(adaptive: true)
+        func makePlan(_ rows: [TrainingTimeline], _ condition: PracticeCondition = .plain,
+                      _ options: TrainingPreferences = TrainingPreferences(adaptive: true)) -> ReminderPlan {
+            ReminderPlan(history: rows, before: now, condition: condition, preferences: options)
+        }
+        let plan = makePlan(history)
+        try check(history.count == 5 && plan.references.map(\.count) == [5, 5], "demo fixture mismatch")
+        try check(plan.references.map(\.scheduled) == [20, 60], "demo schedule mismatch")
+        try check(makePlan(history, .lubricant).references[0].count == 0, "mixed groups")
+        try check(makePlan(history, .other).references.isEmpty && makePlan(history, .unknown).references.isEmpty,
+                  "ineligible condition included")
+        try check(makePlan(history, .plain, old).references.isEmpty, "legacy activation")
+        var disabled = prefs
+        disabled.reminderSeconds = 0
+        try check(makePlan(history, .plain, disabled).references.isEmpty, "disabled cue")
+        disabled = prefs
+        disabled.confirmationsOnly = true
+        try check(makePlan(history, .plain, disabled).references.isEmpty, "confirmation only cue")
+        let cases = [(24, 0), (25, 15), (30, 20), (60, 50), (90, 76), (120, 102),
+                     (180, 153), (300, 270)]
+        for (seconds, expected) in cases {
+            let ref = RoundReference(samples: Array(repeating: Double(seconds), count: 3), interval: 60)
+            try check((ref.target ?? 0) == expected, "incorrect target \(seconds)")
+            if seconds == 300 { try check(ref.replaced == 300, "tie should replace later slot") }
+        }
+        let even = RoundReference(samples: [30, 150, 90, 80], interval: 60)
+        try check(even.median == 85 && even.scheduled == 72 && even.replaced == 60, "even median")
+
+        func fixture(_ offset: Int, _ condition: PracticeCondition = .plain,
+                     edit: (inout TrainingTimeline) -> Void) -> TrainingTimeline {
+            let start = now.addingTimeInterval(-Double(offset * 1000))
+            var item = TrainingTimeline(date: start, configuration: "test", condition: condition)
+            item.addElapsed(120)
+            edit(&item)
+            item.finish(at: start.addingTimeInterval(500), ending: .marked)
+            return item
+        }
+        var rows = (1...6).map { day in fixture(day) { $0.switchPhase() } }
+        rows[0] = fixture(1) { $0.switchPhase(); $0.describeStop(.early) }
+        rows[1] = fixture(2, .lubricant) { $0.switchPhase() }
+        let three = makePlan(Array(rows.reversed()))
+        try check(three.references[0].count == 3 && three.references[0].scheduled == 102, "five positions")
+        rows[2] = fixture(3) { _ in }
+        let two = makePlan(rows)
+        try check(two.references[0].count == 2 && two.references[0].scheduled == nil, "backfilled sixth")
+        rows[3] = fixture(4) { $0.markConditionChange(); $0.switchPhase() }
+        rows[4] = fixture(5) {
+            let stop = $0.started.addingTimeInterval(120)
+            $0.interrupt(at: stop)
+            $0.resume(at: stop.addingTimeInterval(10))
+            $0.switchPhase()
+            $0.switchPhase()
+            $0.addElapsed(10)
+            $0.switchPhase()
+        }
+        try check(makePlan(rows).references.map(\.count) == [0, 0], "ineligible or interrupted round")
+        var exercise = TrainingTimeline(date: now, configuration: "test", condition: .plain, reminderPlan: three)
+        exercise.addElapsed(60)
+        try check(exercise.dueCue(after: 59.8, fallbackInterval: 60) == .ordinary, "lost normal cue")
+        exercise.addElapsed(42)
+        try check(exercise.dueCue(after: 101.9, fallbackInterval: 60) == .focus, "lost focus cue")
+        var muted = exercise
+        muted.consumeFocus(available: false)
+        try check(muted.rounds[0].focus == .skipped, "mute")
+        var late = exercise
+        late.addElapsed(1)
+        late.consumeFocus(available: true)
+        try check(late.rounds[0].focus == .skipped, "expired focus")
+        var busy = exercise
+        busy.consumeFocus(available: true)
+        busy.resolveFocus(started: false)
+        try check(busy.rounds[0].focus == .skipped, "busy focus")
+        exercise.consumeFocus(available: true)
+        exercise.resolveFocus(started: true)
+        var undone = exercise
+        exercise.switchPhase()
+        undone.preserveFocusOnUndo(from: exercise)
+        try check(undone.dueCue(after: 101, fallbackInterval: 60) == nil, "undo replay")
+        undone.addElapsed(18)
+        try check(undone.dueCue(after: 119.8, fallbackInterval: 60) == nil, "duplicate at displaced slot")
+        undone.addElapsed(60)
+        try check(undone.dueCue(after: 179.8, fallbackInterval: 60) == .ordinary, "lost later cue")
+        print("PASS: history window, conditions, median, scheduling, disabled, late, busy, undo")
+    }
+
+    private static func verifyReminderDraft(store: LocalLibrary, key: Data, password: String) async throws {
+        let start = Date()
+        let plan = ReminderPlan(history: LibrarySnapshot.demonstration.entries.compactMap(\.training),
+                                before: start, condition: .plain, preferences: TrainingPreferences(adaptive: true))
+        var item = TrainingTimeline(date: start, configuration: "test", condition: .plain, reminderPlan: plan)
+        let stop = start.addingTimeInterval(20)
+        var cancelled = item
+        cancelled.interrupt(at: start)
+        cancelled.resume(at: stop)
+        cancelled.addElapsed(20)
+        try check(cancelled.dueCue(after: 19, fallbackInterval: 60) == nil, "replay after interruption")
+        item.addElapsed(20)
+        item.consumeFocus(available: true)
+        item.resolveFocus(started: true)
+        let checkpoint = TrainingCheckpoint(timeline: item, savedAt: stop)
+        _ = try await store.checkpointTraining(checkpoint, key: key)
+        let unlocked = try await store.unlock(password: password)
+        guard let decoded = unlocked.snapshot.trainingDraft else {
+            throw CheckFailure.expectation("missing reminder draft")
+        }
+        var reopened = decoded.restored()
+        reopened.resume(at: stop.addingTimeInterval(2))
+        try check(reopened.reminderPlan == plan && reopened.rounds[0].focusStartedAt == 20 &&
+                  reopened.dueCue(after: 19.8, fallbackInterval: 30) == nil, "restart replay or plan change")
+        let cleared = try await store.completeTraining(reopened, save: false, key: key)
+        try check(cleared.snapshot.entries.count == 1, "demo entries leaked")
     }
 
     private static func verifyTraining(store: LocalLibrary, key: Data) async throws {

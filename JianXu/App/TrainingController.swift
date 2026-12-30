@@ -21,11 +21,29 @@ import Foundation
         hideTimeAt = nil
     }
 
-    func start(configuration: String) {
+    func start(configuration: String, condition: PracticeCondition, history: [TrainingTimeline],
+               preferences: TrainingPreferences) {
         guard timeline == nil else { return }
         reset()
-        timeline = TrainingTimeline(date: Date(), configuration: configuration)
+        let now = Date()
+        let plan = ReminderPlan(history: history, before: now, condition: condition, preferences: preferences)
+        timeline = TrainingTimeline(date: now, configuration: configuration, condition: condition, reminderPlan: plan)
         stageStart = uptime
+    }
+
+    func markConditionChange() {
+        clearUndo()
+        mutate { $0.markConditionChange() }
+    }
+
+    func consumeFocus(available: Bool) {
+        mutate { $0.consumeFocus(available: available) }
+    }
+
+    func resolveFocus(sessionID: UUID, round: Int, started: Bool) {
+        guard timeline?.id == sessionID, timeline?.rounds.count == round,
+              timeline?.rounds.last?.focus == .requested else { return }
+        mutate { $0.resolveFocus(started: started) }
     }
 
     func restore(_ checkpoint: TrainingCheckpoint) {
@@ -85,7 +103,10 @@ import Foundation
 
     @discardableResult func undo() -> Bool {
         guard let previous, let undoUntil, uptime <= undoUntil else { return false }
-        (timeline, stageStart) = previous
+        var restored = previous.0
+        if let timeline { restored.preserveFocusOnUndo(from: timeline) }
+        timeline = restored
+        stageStart = previous.1
         clearUndo()
         return true
     }

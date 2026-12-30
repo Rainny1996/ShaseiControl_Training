@@ -14,10 +14,25 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
     var entries: [Entry] = []
     var trainingDraft: TrainingCheckpoint? = nil
 
-    static let demonstration = Self(configurationName: "演示配置", entries: [
-        Entry(id: UUID(), date: Date(timeIntervalSince1970: 1_775_000_000), title: "个人训练"),
-        Entry(id: UUID(), date: Date(timeIntervalSince1970: 1_774_900_000), title: "私人记录")
-    ])
+    static let demonstration: Self = {
+        let now = Date()
+        var entries: [Entry] = []
+        for day in 1...5 {
+            let date = now.addingTimeInterval(-Double(day) * 86400)
+            var item = TrainingTimeline(date: date, configuration: "演示配置", condition: .plain)
+            item.addElapsed(Double(27 + day))
+            item.switchPhase()
+            item.addElapsed(10)
+            item.switchPhase()
+            item.addElapsed(Double(57 + day))
+            item.switchPhase()
+            item.finish(at: date.addingTimeInterval(item.effectiveSeconds), ending: .ordinary)
+            entries.append(Entry(id: item.id, date: date, title: "个人训练", training: item))
+        }
+        entries.append(Entry(id: UUID(), date: now.addingTimeInterval(-6 * 86400), title: "私人记录"))
+        return Self(configurationName: "演示配置", trainingPreferences: TrainingPreferences(adaptive: true),
+                    entries: entries)
+    }()
 }
 
 actor LocalLibrary {

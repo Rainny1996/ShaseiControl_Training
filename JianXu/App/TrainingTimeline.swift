@@ -4,6 +4,8 @@ struct TrainingPreferences: Codable, Equatable, Sendable {
     var alwaysShowTime = false
     var reminderSeconds = 60
     var voiceID = ""
+    var adaptive: Bool?
+    var confirmationsOnly: Bool?
 }
 
 struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
@@ -25,12 +27,17 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         var adjustment: TimeInterval?
         var feeling: Feeling?
         var interrupted = false
+        var focus: FocusOutcome?
+        var focusStartedAt: TimeInterval?
     }
 
     let id: UUID
     let started: Date
     let timeZone: String
     let configuration: String
+    let condition: PracticeCondition?
+    let reminderPlan: ReminderPlan?
+    private(set) var changedFromRound: Int?
     private(set) var rounds = [Round()]
     private(set) var phase: Phase = .practice
     private(set) var interruptedAt: Date?
@@ -40,11 +47,53 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     private(set) var endedAt: Date?
 
     init(id: UUID = UUID(), date: Date, timeZone: String = TimeZone.current.identifier,
-         configuration: String) {
+         configuration: String, condition: PracticeCondition = .unknown, reminderPlan: ReminderPlan? = nil) {
         self.id = id
         started = date
         self.timeZone = timeZone
         self.configuration = configuration
+        self.condition = condition
+        self.reminderPlan = reminderPlan
+        prepareFocus()
+    }
+
+    private mutating func prepareFocus() {
+        guard currentReference?.scheduled != nil else { return }
+        rounds[rounds.count - 1].focus = changedFromRound == nil ? .pending : .cancelled
+    }
+
+    mutating func markConditionChange() {
+        guard changedFromRound == nil, phase != .finished else { return }
+        changedFromRound = rounds.count - 1
+        cancelFocus()
+    }
+
+    private mutating func cancelFocus() {
+        guard let index = rounds.indices.last else { return }
+        if rounds[index].focus == .pending { rounds[index].focus = .cancelled }
+        if rounds[index].focus == .requested { rounds[index].focus = .skipped }
+    }
+
+    mutating func consumeFocus(available: Bool) {
+        guard phase == .practice, let due = currentReference?.scheduled,
+              rounds.last?.focus == .pending, phaseSeconds >= Double(due) else { return }
+        let timely = phaseSeconds - Double(due) < 1
+        rounds[rounds.count - 1].focus = available && timely ? .requested : .skipped
+    }
+
+    mutating func resolveFocus(started: Bool) {
+        guard phase == .practice, rounds.last?.focus == .requested else { return }
+        let index = rounds.count - 1
+        rounds[index].focus = started ? .started : .skipped
+        if started { rounds[index].focusStartedAt = rounds[index].practice }
+    }
+
+    mutating func preserveFocusOnUndo(from newer: TrainingTimeline) {
+        guard id == newer.id, rounds.count == newer.rounds.count,
+              let last = newer.rounds.last, last.focus != nil else { return }
+        let index = rounds.count - 1
+        rounds[index].focus = last.focus
+        rounds[index].focusStartedAt = last.focusStartedAt
     }
 
     var effectiveSeconds: TimeInterval {
@@ -69,11 +118,13 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         guard let index = rounds.indices.last else { return }
         switch phase {
         case .practice:
+            cancelFocus()
             rounds[index].adjustment = 0
             phase = .adjustment
         case .adjustment:
             rounds.append(Round(interrupted: rounds[index].interrupted))
             phase = .practice
+            prepareFocus()
         case .interrupted, .finished:
             break
         }
@@ -87,6 +138,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     mutating func interrupt(at date: Date) {
         guard phase == .practice || phase == .adjustment,
               let index = rounds.indices.last else { return }
+        cancelFocus()
         priorPhase = phase
         interruptedAt = date
         rounds[index].interrupted = true
@@ -112,6 +164,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
 
     mutating func finish(at date: Date, ending: Ending) {
         guard phase != .finished else { return }
+        cancelFocus()
         if let interruptedAt { totalInterruption += max(0, date.timeIntervalSince(interruptedAt)) }
         phase = .finished
         self.ending = ending

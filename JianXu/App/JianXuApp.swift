@@ -58,6 +58,8 @@ import AVFoundation
             } else if unlocked && trainingOpen {
                 TrainingScreen(coach: coach, voice: voice, configuration: snapshot?.configurationName ?? "默认配置",
                                preferences: snapshot?.trainingPreferences ?? TrainingPreferences(),
+                               history: snapshot?.entries.compactMap(\.training) ?? [],
+                               demo: demo != nil,
                                notice: trainingNotice, saving: trainingSaving,
                                checkpoint: checkpointTraining, close: closeTraining, conclude: concludeTraining)
                     .background(InteractionObserver { lastInteraction = ContinuousClock().now })
@@ -212,6 +214,7 @@ import AVFoundation
                                         Text(training.configuration)
                                         Text("有效总时长 " + TrainingScreen.duration(training.effectiveSeconds))
                                         if let ending = training.ending { Text(ending.rawValue) }
+                                        ReminderReport(training: training)
                                     } label: {
                                         HStack { Text(entry.title); Spacer(); Text(entry.date, style: .date) }
                                     }
@@ -263,6 +266,7 @@ import AVFoundation
                                         Text(String(seconds) + " 秒").tag(seconds)
                                     }
                                 }
+                                ReminderSettings(preferences: $preferences)
                                 Picker("普通话音色", selection: $preferences.voiceID) {
                                     Text("自动选择").tag("")
                                     ForEach(TrainingVoice.availableVoices, id: \.identifier) { option in

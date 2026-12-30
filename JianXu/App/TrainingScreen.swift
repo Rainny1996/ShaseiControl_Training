@@ -261,10 +261,34 @@ import SwiftUI
         .buttonStyle(.bordered)
     }
 
-    private func roundSummary(_ round: TrainingTimeline.Round, number: Int) -> String {
-        let practice = Self.duration(round.practice)
-        let adjustment = round.adjustment.map { Self.duration($0) } ?? "—"
-        return "第 \(number) 轮 · 练习 \(practice) · 调节 \(adjustment)"
+    private func roundSummary(_ rounds: [TrainingTimeline.Round]) -> some View {
+        ViewThatFits(in: .horizontal) {
+            Grid(alignment: .trailing, horizontalSpacing: 24, verticalSpacing: 10) {
+                GridRow {
+                    Text("轮次")
+                    Text("练习")
+                    Text("调节")
+                }
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                ForEach(rounds.indices, id: \.self) { index in
+                    GridRow {
+                        Text("第 \(index + 1) 轮")
+                        Text(Self.duration(rounds[index].practice))
+                        Text(rounds[index].adjustment.map { Self.duration($0) } ?? "—")
+                    }
+                }
+            }
+            .fixedSize(horizontal: true, vertical: false)
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(rounds.indices, id: \.self) { index in
+                    Text("第 \(index + 1) 轮").font(.headline)
+                    LabeledContent("练习", value: Self.duration(rounds[index].practice))
+                    LabeledContent("调节", value: rounds[index].adjustment.map { Self.duration($0) } ?? "—")
+                }
+            }
+        }
+        .monospacedDigit()
     }
 
     private func reviewSummary(_ current: TrainingTimeline) -> some View {
@@ -275,9 +299,7 @@ import SwiftUI
             Text("共 \(current.rounds.count) 轮 · 恢复 \(current.recoveryCount) 次")
             Text("有效总时长 " + Self.duration(current.effectiveSeconds))
             if let ending = current.ending { Text(ending.rawValue).foregroundStyle(.secondary) }
-            ForEach(current.rounds.indices, id: \.self) { index in
-                Text(roundSummary(current.rounds[index], number: index + 1))
-            }
+            roundSummary(current.rounds)
             ReminderReport(training: current)
         }
     }

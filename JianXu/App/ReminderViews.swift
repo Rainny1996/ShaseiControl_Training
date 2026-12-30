@@ -50,10 +50,14 @@ struct ReminderPreparation: View {
                                             preferences: preferences)
                     Text(summary(plan))
                     DisclosureGroup("查看计算依据") {
-                        Text("最近 5 场中，同条件同轮至少 3 次有效停下。提前 15%（10～30 秒），距普通提醒不超过 10 秒时合并。")
-                        ForEach(plan.references.indices, id: \.self) { index in
-                            Text(plan.references[index].description(round: index + 1))
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(plan.references.indices, id: \.self) { index in
+                                ReminderRound(number: index + 1, reference: plan.references[index], result: nil)
+                            }
+                            Text("近 5 场取同条件、同轮次的停下时间，至少 3 次。提前 15%（10～30 秒），相差 10 秒内合并。")
+                                .font(.footnote).foregroundStyle(.secondary)
                         }
+                        .padding(.top, 8)
                     }
                 }
                 if !enabled { Text("语音关闭时不播报。").foregroundStyle(.secondary) }
@@ -80,39 +84,112 @@ struct ReminderReport: View {
     var body: some View {
         if let plan = training.reminderPlan {
             DisclosureGroup("本次条件与提醒") {
-                Text(training.condition?.rawValue ?? "条件未知")
-                if let index = training.changedFromRound {
-                    Text("第 \(index + 1) 轮起条件变化")
-                }
-                ForEach(training.rounds.indices, id: \.self) { index in
-                    if plan.references.indices.contains(index) {
-                        Text(plan.references[index].description(round: index + 1))
-                        let item = training.rounds[index]
-                        if let seconds = item.focusStartedAt {
-                            Text("实际开始播放 · \(TrainingScreen.duration(seconds))")
-                        } else if let focus = item.focus {
-                            Text(focus.rawValue)
+                VStack(alignment: .leading, spacing: 12) {
+                    Text(training.condition?.rawValue ?? "条件未知")
+                        .foregroundStyle(.secondary)
+                    if let index = training.changedFromRound {
+                        Label("第 \(index + 1) 轮起条件变化", systemImage: "arrow.triangle.branch")
+                    }
+                    if !plan.references.isEmpty {
+                        ForEach(training.rounds.indices, id: \.self) { index in
+                            let reference = plan.references.indices.contains(index) ? plan.references[index] : nil
+                            ReminderRound(number: index + 1, reference: reference, result: training.rounds[index])
                         }
-                    } else if !plan.references.isEmpty {
-                        Text("第 \(index + 1) 轮 · 0 条样本")
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 8)
             }
             .font(.subheadline)
         }
     }
 }
 
-private extension RoundReference {
-    @MainActor func description(round: Int) -> String {
-        var text = "第 \(round) 轮 · \(count) 条样本"
-        if let median { text += " · 中位数 " + TrainingScreen.duration(median) }
-        if let scheduled, let target {
-            if target != scheduled { text += " · 计算 " + TrainingScreen.duration(Double(target)) }
-            text += " · 计划 " + TrainingScreen.duration(Double(scheduled))
-        } else {
-            text += count < 3 ? " · 样本不足" : " · 参考时间过短"
+private struct ReminderRound: View {
+    let number: Int
+    let reference: RoundReference?
+    let result: TrainingTimeline.Round?
+
+    private var heading: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text("第 \(number) 轮").font(.headline)
+            Text("\(reference?.count ?? 0) 次样本").font(.caption).foregroundStyle(.secondary)
         }
-        return text
+    }
+
+    private var status: some View {
+        Group {
+            if let focus = result?.focus {
+                Label(focus.rawValue, systemImage: focus == .started ? "checkmark.circle.fill" : "minus.circle")
+                    .foregroundStyle(focus == .started ? Color.teal : Color.secondary)
+            } else if (reference?.count ?? 0) < 3 {
+                Label("样本不足", systemImage: "info.circle")
+            } else if reference?.scheduled == nil {
+                Label("参考时间过短", systemImage: "clock")
+            }
+        }
+        .font(.caption.weight(.medium))
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ViewThatFits(in: .horizontal) {
+                HStack {
+                    heading.fixedSize()
+                    Spacer()
+                    status.fixedSize()
+                }
+                VStack(alignment: .leading, spacing: 4) {
+                    heading
+                    status
+                }
+            }
+            if let reference, let median = reference.median {
+                let planned = reference.scheduled.map { Double($0) }
+                let middle = result == nil ? reference.target.map { Double($0) } : planned
+                let middleLabel = result == nil ? "计算" : "计划"
+                let third = result == nil ? planned : result?.focusStartedAt
+                let thirdLabel = result == nil ? "计划" : "实际播放"
+                ViewThatFits(in: .horizontal) {
+                    HStack(spacing: 10) {
+                        metric("中位数", median)
+                        metric(middleLabel, middle)
+                        metric(thirdLabel, third)
+                    }
+                    VStack(spacing: 6) {
+                        line("中位数", median)
+                        line(middleLabel, middle)
+                        line(thirdLabel, third)
+                    }
+                }
+            }
+            if result != nil, let target = reference?.target, target != reference?.scheduled {
+                LabeledContent("合并前", value: TrainingScreen.duration(Double(target)))
+                    .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(14)
+        .background(Color.secondary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+        .accessibilityElement(children: .combine)
+    }
+
+    private func value(_ seconds: Double?) -> some View {
+        Text(seconds.map { TrainingScreen.duration($0) } ?? "—")
+            .font(.headline.monospacedDigit())
+            .fixedSize(horizontal: true, vertical: false)
+    }
+
+    private func metric(_ label: String, _ seconds: Double?) -> some View {
+        VStack(spacing: 4) {
+            Text(label).font(.caption).foregroundStyle(.secondary)
+            value(seconds)
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .frame(maxWidth: .infinity)
+    }
+
+    private func line(_ label: String, _ seconds: Double?) -> some View {
+        LabeledContent(label) { value(seconds) }
     }
 }

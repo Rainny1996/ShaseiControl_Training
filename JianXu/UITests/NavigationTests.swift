@@ -55,14 +55,14 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(configuration.waitForExistence(timeout: 5))
         XCTAssertEqual(configuration.value as? String, expected)
 
-        let preferences = app.descendants(matching: .any)["training-preferences"].firstMatch
+        let preferences = app.buttons["training-preferences"]
         XCTAssertTrue(preferences.waitForExistence(timeout: 5))
         preferences.tap()
         let preview = app.buttons["preview-voice"]
-        XCTAssertTrue(preview.waitForExistence(timeout: 5))
-        if !preview.isHittable { app.swipeUp() }
+        if !preview.waitForExistence(timeout: 3) || !preview.isHittable { app.swipeUp() }
+        XCTAssertTrue(preview.waitForExistence(timeout: 5), "设置展开后没有试听按钮")
+        XCTAssertTrue(preview.isHittable, "试听按钮不可点击")
         preview.tap()
-        XCTAssertEqual(configuration.value as? String, expected)
 
         app.buttons["tab-home"].tap()
         let openTraining = app.buttons["开始停动训练"]

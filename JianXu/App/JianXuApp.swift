@@ -29,6 +29,7 @@ import AVFoundation
     @State private var message = ""
     @State private var configuration = ""
     @State private var preferences = TrainingPreferences()
+    @State private var showPreferences = false
     @FocusState private var configurationFocused: Bool
     @State private var tab: Tab = .home
     @StateObject private var coach = TrainingController()
@@ -241,7 +242,20 @@ import AVFoundation
                                 .submitLabel(.done)
                                 .onSubmit { saveConfiguration() }
                                 .onChange(of: configuration) { _, _ in lastInteraction = ContinuousClock().now }
-                            DisclosureGroup("计时与语音") {
+                            Button {
+                                configurationFocused = false
+                                showPreferences.toggle()
+                            } label: {
+                                HStack {
+                                    Text("计时与语音")
+                                    Spacer()
+                                    Image(systemName: showPreferences ? "chevron.up" : "chevron.down")
+                                }
+                            }
+                            .accessibilityIdentifier("training-preferences")
+                            .accessibilityValue(showPreferences ? "已展开" : "已收起")
+                            .disabled(busy)
+                            if showPreferences {
                                 Toggle("持续显示时间", isOn: $preferences.alwaysShowTime)
                                 Picker("练习提醒", selection: $preferences.reminderSeconds) {
                                     Text("关闭").tag(0)
@@ -259,13 +273,12 @@ import AVFoundation
                                 Text("试听仅通过耳机播放。关闭练习提醒仍保留操作提示。")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
-                            .accessibilityIdentifier("training-preferences")
-                            .disabled(busy)
-                            .onChange(of: preferences) { _, _ in message = "点击保存配置后生效。" }
                             Button("保存配置") { saveConfiguration() }
                                 .disabled(busy || configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
                         }
+                        .disabled(busy)
+                        .onChange(of: preferences) { _, _ in message = "点击保存配置后生效。" }
                         Section("资料与隐私") {
                             Button(demo == nil ? "进入演示" : "退出演示") {
                                 switchDemo(demo == nil)
@@ -344,6 +357,7 @@ import AVFoundation
             return
         }
         demo = enable ? .demonstration : nil
+        showPreferences = false
         configuration = snapshot?.configurationName ?? ""
         preferences = snapshot?.trainingPreferences ?? TrainingPreferences()
         message = ""
@@ -581,6 +595,7 @@ import AVFoundation
         demo = nil
         configuration = ""
         preferences = TrainingPreferences()
+        showPreferences = false
         recovering = false
         busy = false
         tab = .home

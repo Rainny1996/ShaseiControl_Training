@@ -49,7 +49,8 @@ import UIKit
 
     func preview(voiceID: String) {
         guard UIApplication.shared.applicationState == .active else { return }
-        play("找一个舒适的位置。放松肩膀，保持自然呼吸。", voiceID: voiceID, allowSpeaker: false)
+        // A settings preview allows the phone speaker for this tap only.
+        play("找一个舒适的位置。放松肩膀，保持自然呼吸。", voiceID: voiceID, allowSpeaker: true)
         previewing = current != nil
     }
 

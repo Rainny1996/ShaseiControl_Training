@@ -270,7 +270,7 @@ import AVFoundation
                                     }
                                 }
                                 voicePreview
-                                Text("试听仅通过耳机播放。关闭练习提醒仍保留操作提示。")
+                                Text("未连接耳机时，设置页试听会使用手机扬声器。训练外放需在准备页单独开启。")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
                             Button("保存配置") { saveConfiguration() }

@@ -10,6 +10,7 @@ import UIKit
         AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "zh-CN" }
     }
     @Published private(set) var status = ""
+    @Published private(set) var previewing = false
     var onInterruption: (() -> Void)?
     private let audio = AVAudioSession.sharedInstance()
     private let speech = AVSpeechSynthesizer()
@@ -42,8 +43,23 @@ import UIKit
     }
 
     func speak(_ text: String, ifIdle: Bool = false) {
-        guard UIApplication.shared.applicationState == .active,
-              enabled, !ifIdle || current == nil else { return }
+        guard enabled, !ifIdle || current == nil else { return }
+        play(text, voiceID: voiceID, allowSpeaker: speakerAllowed)
+    }
+
+    func preview(voiceID: String) {
+        guard UIApplication.shared.applicationState == .active else { return }
+        play("找一个舒适的位置。放松肩膀，保持自然呼吸。", voiceID: voiceID, allowSpeaker: false)
+        previewing = current != nil
+    }
+
+    func clearPreview() {
+        if previewing { stop() }
+        if current == nil { status = "" }
+    }
+
+    private func play(_ text: String, voiceID: String, allowSpeaker: Bool) {
+        guard UIApplication.shared.applicationState == .active else { return }
         stop()
         do {
             try audio.setCategory(.playback, mode: .spokenAudio, options: [.duckOthers])
@@ -52,7 +68,7 @@ import UIKit
             let outputs = audio.currentRoute.outputs
             let headset: Set<AVAudioSession.Port> = [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE]
             guard !outputs.isEmpty, outputs.allSatisfy({
-                headset.contains($0.portType) || (speakerAllowed && $0.portType == .builtInSpeaker)
+                headset.contains($0.portType) || (allowSpeaker && $0.portType == .builtInSpeaker)
             }) else {
                 stop()
                 status = "当前音频输出未获允许，已保持安静。"
@@ -79,6 +95,7 @@ import UIKit
 
     func stop() {
         guard current != nil || sessionActive else { return }
+        previewing = false
         current = nil
         outputIDs = []
         speech.stopSpeaking(at: .immediate)
@@ -102,6 +119,15 @@ import UIKit
 
     nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
                                        didFinish utterance: AVSpeechUtterance) {
+        finishPlayback(utterance)
+    }
+
+    nonisolated func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer,
+                                       didCancel utterance: AVSpeechUtterance) {
+        finishPlayback(utterance)
+    }
+
+    private nonisolated func finishPlayback(_ utterance: AVSpeechUtterance) {
         let id = ObjectIdentifier(utterance)
         Task { @MainActor [weak self] in
             guard let self, let current = self.current, ObjectIdentifier(current) == id else { return }

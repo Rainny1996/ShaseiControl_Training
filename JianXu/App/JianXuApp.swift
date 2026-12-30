@@ -255,9 +255,11 @@ import AVFoundation
                                         Text(option.name).tag(option.identifier)
                                     }
                                 }
-                                Text("保存后可在训练准备页试听。关闭练习提醒仍保留操作提示。")
+                                voicePreview
+                                Text("试听仅通过耳机播放。关闭练习提醒仍保留操作提示。")
                                     .font(.footnote).foregroundStyle(.secondary)
                             }
+                            .accessibilityIdentifier("training-preferences")
                             .disabled(busy)
                             .onChange(of: preferences) { _, _ in message = "点击保存配置后生效。" }
                             Button("保存配置") { saveConfiguration() }
@@ -309,6 +311,29 @@ import AVFoundation
         ToolbarItem(placement: .topBarTrailing) {
             Button(action: lock) { Label("锁定", systemImage: "lock") }
         }
+    }
+
+    private var voicePreview: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Button {
+                if voice.previewing {
+                    voice.stop()
+                } else {
+                    voice.preview(voiceID: preferences.voiceID)
+                }
+            } label: {
+                Label(voice.previewing ? "停止试听" : "试听当前音色",
+                      systemImage: voice.previewing ? "stop.circle" : "play.circle")
+                    .frame(minHeight: 44)
+            }
+            .buttonStyle(.borderless)
+            .accessibilityIdentifier("preview-voice")
+            if !voice.status.isEmpty {
+                Text(voice.status).font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+        .onChange(of: preferences.voiceID) { _, _ in voice.clearPreview() }
+        .onDisappear { voice.clearPreview() }
     }
 
     private func switchDemo(_ enable: Bool) {

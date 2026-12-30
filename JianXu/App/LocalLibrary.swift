@@ -10,6 +10,7 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 
     var configurationName = "默认配置"
+    var trainingPreferences: TrainingPreferences?
     var entries: [Entry] = []
     var trainingDraft: TrainingCheckpoint? = nil
 

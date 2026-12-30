@@ -32,6 +32,11 @@ import Foundation
         var demo = LibrarySnapshot.demonstration
         demo.configurationName = "isolated-demonstration"
         var snapshot = initial.snapshot
+        let legacy = try JSONDecoder().decode(LibrarySnapshot.self,
+            from: Data(#"{"configurationName":"legacy","entries":[]}"#.utf8))
+        try check(legacy.trainingPreferences == nil, "older library needs new preferences")
+        snapshot.trainingPreferences = TrainingPreferences(alwaysShowTime: true, reminderSeconds: 45,
+                                                            voiceID: "test-voice")
         snapshot.configurationName = "test-configuration-marker"
         let changed = try await store.save(snapshot, from: initial)
         try await rejects("stale session overwrote a later snapshot") {
@@ -71,16 +76,24 @@ import Foundation
         item.addElapsed(260)
         item.switchPhase()
         item.addElapsed(70)
+        try check(item.phaseSeconds == 70 && item.effectiveSeconds == 330, "adjustment clock mismatch")
         item.switchPhase()
+        try check(item.phaseSeconds == 0 && item.effectiveSeconds == 330, "round clock did not reset")
         item.addElapsed(100)
         let stop = start.addingTimeInterval(430)
         item.interrupt(at: stop)
+        item.addElapsed(20)
+        try check(item.phaseSeconds == 100 && item.effectiveSeconds == 430, "pause changed clocks")
         item.interrupt(at: stop.addingTimeInterval(20))
         try check(!item.canResume(at: stop.addingTimeInterval(1_800)), "30 minute cutoff admitted")
         try check(item.resume(at: stop.addingTimeInterval(120)), "valid resume rejected")
         item.addElapsed(95)
+        try check(item.phaseSeconds == 195, "resume reset phase time")
         item.switchPhase()
         item.addElapsed(85)
+        let paused = TrainingCheckpoint(timeline: item, savedAt: start.addingTimeInterval(730)).restored()
+        try check(paused.displayedPhase == .adjustment && paused.phaseSeconds == 85
+                  && paused.effectiveSeconds == 610, "restored wrong adjustment clocks")
         item.switchPhase()
         item.addElapsed(150)
         item.switchPhase()

@@ -5,6 +5,10 @@ import UIKit
 @MainActor final class TrainingVoice: NSObject, ObservableObject, AVSpeechSynthesizerDelegate {
     @Published var enabled = false
     @Published var speakerAllowed = false
+    var voiceID = ""
+    static var availableVoices: [AVSpeechSynthesisVoice] {
+        AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "zh-CN" }
+    }
     @Published private(set) var status = ""
     var onInterruption: (() -> Void)?
     private let audio = AVAudioSession.sharedInstance()
@@ -32,6 +36,7 @@ import UIKit
     func reset() {
         stop()
         enabled = false
+        voiceID = ""
         speakerAllowed = false
         status = ""
     }
@@ -53,8 +58,9 @@ import UIKit
                 status = "当前音频输出未获允许，已保持安静。"
                 return
             }
-            let voices = AVSpeechSynthesisVoice.speechVoices().filter { $0.language == "zh-CN" }
-            guard let voice = voices.first(where: { $0.gender == .female }) ?? voices.first else {
+            let voices = Self.availableVoices
+            let selected = voices.first { $0.identifier == voiceID }
+            guard let voice = selected ?? voices.first(where: { $0.gender == .female }) ?? voices.first else {
                 stop()
                 status = "未找到本机普通话声音。"
                 return
@@ -63,7 +69,7 @@ import UIKit
             let utterance = AVSpeechUtterance(string: text)
             utterance.voice = voice
             current = utterance
-            status = ""
+            status = !voiceID.isEmpty && selected == nil ? "所选音色不可用，已使用本机其他普通话音色。" : ""
             speech.speak(utterance)
         } catch {
             status = "语音暂不可用，计时可继续。"

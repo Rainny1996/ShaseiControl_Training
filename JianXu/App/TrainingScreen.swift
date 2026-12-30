@@ -4,13 +4,14 @@ import SwiftUI
     @ObservedObject var coach: TrainingController
     @ObservedObject var voice: TrainingVoice
     let configuration: String
+    let preferences: TrainingPreferences
     let notice: String
     let saving: Bool
     let checkpoint: () -> Void
     let close: () -> Void
     let conclude: (Bool) -> Void
     @State private var showDiscard = false
-    @State private var nextReminder: TimeInterval = .infinity
+    @State private var lastReminderSlot = 0
     @State private var reminder = 0
 
     var body: some View {
@@ -34,11 +35,29 @@ import SwiftUI
                 .frame(maxWidth: .infinity)
             }
             .background(Color(red: 0.06, green: 0.11, blue: 0.10).ignoresSafeArea())
+            .safeAreaInset(edge: .bottom) {
+                if let current = coach.timeline, current.phase == .practice || current.phase == .adjustment {
+                    controls(current)
+                        .padding(.horizontal, 20)
+                        .padding(.vertical, 10)
+                        .background(.regularMaterial)
+                }
+            }
             .navigationTitle("个人训练")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 if coach.timeline == nil {
                     ToolbarItem(placement: .topBarLeading) { Button("返回", action: close) }
+                } else if coach.timeline?.phase == .practice || coach.timeline?.phase == .adjustment {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button {
+                            voice.stop()
+                            if coach.interrupt() { checkpoint() }
+                        } label: {
+                            Label("暂停", systemImage: "pause.circle").labelStyle(.titleAndIcon)
+                        }
+                        .accessibilityIdentifier("pause-training")
+                    }
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button {
@@ -57,19 +76,26 @@ import SwiftUI
             Button("丢弃", role: .destructive) { voice.stop(); conclude(false) }
         }
         .task {
-            if coach.timeline?.phase == .practice { nextReminder = coach.uptime + 60 }
+            lastReminderSlot = reminderSlot
             while !Task.isCancelled {
                 do { try await Task.sleep(for: .milliseconds(250)) } catch { return }
                 coach.refresh()
-                if coach.timeline?.phase == .practice, coach.uptime >= nextReminder {
+                let slot = reminderSlot
+                if slot > lastReminderSlot {
+                    lastReminderSlot = slot
                     let lines = ["留意一下现在的身体感受。", "和刚才相比，感觉有什么变化？",
                                  "你感觉自己还有调节的余地吗？"]
                     voice.speak(lines[reminder % lines.count], ifIdle: true)
                     reminder += 1
-                    nextReminder = coach.uptime + 60
                 }
             }
         }
+    }
+
+    private var reminderSlot: Int {
+        guard preferences.reminderSeconds > 0, let current = coach.visibleTimeline(),
+              current.phase == .practice else { return 0 }
+        return Int(current.phaseSeconds) / preferences.reminderSeconds
     }
 
     private var prepare: some View {
@@ -89,6 +115,12 @@ import SwiftUI
                 coach.start(configuration: configuration)
                 announceAndCheckpoint("开始。")
             }
+            DisclosureGroup("两种结束方式有什么区别？") {
+                Text("发生射精且想记录时，点「标记并结束」。只想结束训练，点「结束训练」，事件状态留空。两种方式都会进入复盘。")
+                    .padding(.top, 8)
+            }
+            Text("「停下来」进入调节，计时继续。左上角暂停会冻结计时，也可以从那里丢弃本次训练。")
+                .font(.footnote).foregroundStyle(.secondary)
         }
     }
 
@@ -96,31 +128,49 @@ import SwiftUI
         Text("第 " + String(current.rounds.count) + " 轮").foregroundStyle(.secondary)
         Text(current.phase == .practice ? "练习中" : current.phase == .adjustment ? "调节与观察" : "暂时中断")
             .font(.largeTitle.bold())
+        if preferences.alwaysShowTime || coach.showTime {
+            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
+                let live = coach.visibleTimeline() ?? current
+                HStack(spacing: 16) {
+                    clock("有效总时长", live.effectiveSeconds)
+                    Divider()
+                    clock(live.displayedPhase == .adjustment ? "本轮调节" : "本轮练习", live.phaseSeconds)
+                }
+            }
+        } else {
+            Button { coach.revealTime() } label: {
+                Label("查看时间", systemImage: "timer").frame(minHeight: 44)
+            }
+        }
+        if coach.undoUntil != nil {
+            Button {
+                if coach.undo() { announceAndCheckpoint("已撤销。") }
+            } label: {
+                Label("撤销", systemImage: "arrow.uturn.backward").frame(minHeight: 44)
+            }
+            .buttonStyle(.bordered)
+        }
         if current.phase == .adjustment {
             Text("等自己准备好后再继续。")
             Text("刚才停下时的感受").foregroundStyle(.secondary)
-            ForEach(TrainingTimeline.Feeling.allCases, id: \.self) { feeling in
-                Button {
-                    coach.describeStop(feeling)
-                    checkpoint()
-                } label: {
-                    Label(feeling.rawValue, systemImage: current.rounds.last?.feeling == feeling
-                          ? "checkmark.circle.fill" : "circle")
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 144), spacing: 12)], spacing: 12) {
+                ForEach(TrainingTimeline.Feeling.allCases, id: \.self) { feeling in
+                    Button {
+                        coach.describeStop(feeling)
+                        checkpoint()
+                    } label: {
+                        Label(feeling.rawValue, systemImage: current.rounds.last?.feeling == feeling
+                              ? "checkmark.circle.fill" : "circle")
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                    }
+                    .buttonStyle(.bordered)
                 }
             }
-        }
-        if coach.showTime {
-            TimelineView(.periodic(from: .now, by: 0.25)) { _ in
-                Text(Self.duration(coach.visibleTimeline()?.effectiveSeconds ?? 0))
-                    .font(.title.monospacedDigit())
-            }
-        } else {
-            Button("查看时间") { coach.revealTime() }
         }
         if current.phase == .interrupted {
             TimelineView(.periodic(from: .now, by: 1)) { context in
                 if current.canResume(at: context.date) {
-                    primary("恢复原阶段") {
+                    primary(current.priorPhase == .adjustment ? "继续调节" : "继续练习") {
                         if coach.resume() { announceAndCheckpoint("继续。") }
                     }
                     if current.priorPhase == .adjustment {
@@ -132,7 +182,26 @@ import SwiftUI
                     Text("已达到恢复时限，可以收尾或丢弃。")
                 }
             }
-        } else {
+            .disabled(saving)
+            endingButtons.disabled(saving)
+            Divider()
+            Button("丢弃本次训练", role: .destructive) { showDiscard = true }
+                .frame(minHeight: 44)
+                .disabled(saving)
+        }
+    }
+
+    private func clock(_ label: String, _ seconds: TimeInterval) -> some View {
+        VStack(spacing: 6) {
+            Text(label).font(.subheadline).foregroundStyle(.secondary)
+            Text(Self.duration(seconds))
+                .font(.largeTitle.monospacedDigit()).lineLimit(1).minimumScaleFactor(0.5)
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func controls(_ current: TrainingTimeline) -> some View {
+        VStack(spacing: 14) {
             primary(current.phase == .practice ? "停下来" : "继续") {
                 if coach.toggle() {
                     let phrase = coach.timeline?.phase == .adjustment
@@ -140,22 +209,27 @@ import SwiftUI
                     announceAndCheckpoint(phrase)
                 }
             }
-            Button("临时中断") {
-                voice.stop()
-                if coach.interrupt() { checkpoint() }
-            }
+            endingButtons
         }
-        if coach.undoUntil != nil {
-            Button("撤销") {
-                if coach.undo() { announceAndCheckpoint("已撤销。") }
-            }
+    }
+
+    private var endingButtons: some View {
+        HStack(spacing: 12) {
+            Button { end(.marked) } label: {
+                VStack(spacing: 5) {
+                    Label("标记并结束", systemImage: "flag.fill")
+                    Text("记录本次事件").font(.caption)
+                }.frame(maxWidth: .infinity, minHeight: 54)
+            }.tint(.orange)
+            Button { end(.ordinary) } label: {
+                VStack(spacing: 5) {
+                    Label("结束训练", systemImage: "stop.circle")
+                    Text("事件留空").font(.caption)
+                }.frame(maxWidth: .infinity, minHeight: 54)
+            }.tint(.white)
+            .accessibilityIdentifier("end-training")
         }
-        HStack(spacing: 20) {
-            Button("标记并结束") { end(.marked) }
-            Button("结束训练") { end(.ordinary) }
-        }
-        Button("丢弃本次", role: .destructive) { showDiscard = true }
-            .disabled(saving)
+        .buttonStyle(.bordered)
     }
 
     private func review(_ current: TrainingTimeline) -> some View {
@@ -195,7 +269,7 @@ import SwiftUI
     }
 
     private func announceAndCheckpoint(_ text: String) {
-        nextReminder = coach.timeline?.phase == .practice ? coach.uptime + 60 : .infinity
+        lastReminderSlot = reminderSlot
         voice.speak(text)
         checkpoint()
     }

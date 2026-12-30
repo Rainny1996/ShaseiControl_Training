@@ -64,7 +64,11 @@ final class NavigationTests: XCTestCase {
         app.buttons["停下来"].tap()
         XCTAssertTrue(app.staticTexts["调节与观察"].waitForExistence(timeout: 5))
         app.buttons["继续"].tap()
-        app.buttons["结束训练"].tap()
+        app.buttons["pause-training"].tap()
+        let resume = app.buttons["继续练习"]
+        XCTAssertTrue(resume.waitForExistence(timeout: 5))
+        resume.tap()
+        app.buttons["end-training"].tap()
         let save = app.buttons["保存并退出"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()

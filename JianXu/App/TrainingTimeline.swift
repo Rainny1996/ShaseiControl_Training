@@ -1,5 +1,11 @@
 import Foundation
 
+struct TrainingPreferences: Codable, Equatable, Sendable {
+    var alwaysShowTime = false
+    var reminderSeconds = 60
+    var voiceID = ""
+}
+
 struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     enum Phase: String, Codable, Sendable { case practice, adjustment, interrupted, finished }
     enum Feeling: String, Codable, CaseIterable, Hashable, Sendable {
@@ -45,6 +51,13 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         rounds.reduce(0) { $0 + $1.practice + ($1.adjustment ?? 0) }
     }
     var recoveryCount: Int { rounds.count - 1 }
+
+    var displayedPhase: Phase { priorPhase ?? phase }
+
+    var phaseSeconds: TimeInterval {
+        guard let round = rounds.last else { return 0 }
+        return displayedPhase == .adjustment ? (round.adjustment ?? 0) : round.practice
+    }
 
     mutating func addElapsed(_ seconds: TimeInterval) {
         guard seconds.isFinite, seconds > 0, let index = rounds.indices.last else { return }

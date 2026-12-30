@@ -1,4 +1,5 @@
 import SwiftUI
+import AVFoundation
 
 @main struct JianXuApp: App {
     var body: some Scene { WindowGroup { AppRoot() } }
@@ -27,6 +28,7 @@ import SwiftUI
     @State private var recovering = false
     @State private var message = ""
     @State private var configuration = ""
+    @State private var preferences = TrainingPreferences()
     @FocusState private var configurationFocused: Bool
     @State private var tab: Tab = .home
     @StateObject private var coach = TrainingController()
@@ -54,8 +56,10 @@ import SwiftUI
                 .accessibilityLabel("间序已遮挡")
             } else if unlocked && trainingOpen {
                 TrainingScreen(coach: coach, voice: voice, configuration: snapshot?.configurationName ?? "默认配置",
+                               preferences: snapshot?.trainingPreferences ?? TrainingPreferences(),
                                notice: trainingNotice, saving: trainingSaving,
                                checkpoint: checkpointTraining, close: closeTraining, conclude: concludeTraining)
+                    .background(InteractionObserver { lastInteraction = ContinuousClock().now })
             } else if unlocked {
                 libraryTabs
                     .background(InteractionObserver {
@@ -237,6 +241,25 @@ import SwiftUI
                                 .submitLabel(.done)
                                 .onSubmit { saveConfiguration() }
                                 .onChange(of: configuration) { _, _ in lastInteraction = ContinuousClock().now }
+                            DisclosureGroup("计时与语音") {
+                                Toggle("持续显示时间", isOn: $preferences.alwaysShowTime)
+                                Picker("练习提醒", selection: $preferences.reminderSeconds) {
+                                    Text("关闭").tag(0)
+                                    ForEach([30, 45, 60, 90, 120], id: \.self) { seconds in
+                                        Text(String(seconds) + " 秒").tag(seconds)
+                                    }
+                                }
+                                Picker("普通话音色", selection: $preferences.voiceID) {
+                                    Text("自动选择").tag("")
+                                    ForEach(TrainingVoice.availableVoices, id: \.identifier) { option in
+                                        Text(option.name).tag(option.identifier)
+                                    }
+                                }
+                                Text("保存后可在训练准备页试听。关闭练习提醒仍保留操作提示。")
+                                    .font(.footnote).foregroundStyle(.secondary)
+                            }
+                            .disabled(busy)
+                            .onChange(of: preferences) { _, _ in message = "点击保存配置后生效。" }
                             Button("保存配置") { saveConfiguration() }
                                 .disabled(busy || configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                             if !message.isEmpty { Text(message).foregroundStyle(.secondary) }
@@ -297,6 +320,7 @@ import SwiftUI
         }
         demo = enable ? .demonstration : nil
         configuration = snapshot?.configurationName ?? ""
+        preferences = snapshot?.trainingPreferences ?? TrainingPreferences()
         message = ""
         tab = .home
     }
@@ -360,6 +384,7 @@ import SwiftUI
                 }
                 session = result
                 configuration = result.snapshot.configurationName
+                preferences = result.snapshot.trainingPreferences ?? TrainingPreferences()
                 recovering = false
                 lastInteraction = ContinuousClock().now
                 failures = 0
@@ -399,6 +424,7 @@ import SwiftUI
         lastInteraction = ContinuousClock().now
         if var demo {
             demo.configurationName = name
+            demo.trainingPreferences = preferences
             self.demo = demo
             message = "演示配置已保存。"
             return
@@ -406,6 +432,7 @@ import SwiftUI
         guard let session else { return }
         var updated = session.snapshot
         updated.configurationName = name
+        updated.trainingPreferences = preferences
         busy = true
         let request = revision
         Task {
@@ -426,6 +453,7 @@ import SwiftUI
         guard !busy else { return }
         voice.reset()
         if coach.timeline == nil, let draft = snapshot?.trainingDraft { coach.restore(draft) }
+        voice.voiceID = snapshot?.trainingPreferences?.voiceID ?? ""
         trainingNotice = ""
         trainingOpen = true
         lastInteraction = ContinuousClock().now
@@ -527,6 +555,7 @@ import SwiftUI
         session = nil
         demo = nil
         configuration = ""
+        preferences = TrainingPreferences()
         recovering = false
         busy = false
         tab = .home

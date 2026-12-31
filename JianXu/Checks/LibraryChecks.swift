@@ -70,6 +70,7 @@ import Foundation
         try await verifyTraining(store: restarted, key: reopened.key)
         try await verifyReminderDraft(store: restarted, key: reopened.key, password: newPassword)
         try await verifyJournal(store: restarted, key: reopened.key, password: newPassword)
+        try await verifyBackup(store: restarted, password: newPassword)
         print("PASS: onboarding, wrong credentials, reopen, snapshot consistency, demo isolation, recovery rotation")
     }
 
@@ -191,6 +192,33 @@ import Foundation
                   reopened.dueCue(after: 19.8, fallbackInterval: 30) == nil, "restart replay or plan change")
         let cleared = try await store.completeTraining(reopened, save: false, key: key)
         try check(cleared.snapshot.entries.count == 1, "demo entries leaked")
+    }
+
+    private static func verifyBackup(store: LocalLibrary, password: String) async throws {
+        let original = try await store.unlock(password: password)
+        let draft = TrainingTimeline(date: Date(), configuration: "Backup exclusion")
+        let running = try await store.checkpointTraining(.init(timeline: draft, savedAt: Date()), key: original.key)
+        let backupPassword = "backup-fixture-2026"
+        let file = try await store.makeBackup(session: running, applicationPassword: password, backupPassword: backupPassword)
+        try await rejects("wrong backup password accepted") {
+            _ = try await store.inspectBackup(file, password: "wrong-backup-password")
+        }
+        let backup = try await store.inspectBackup(file, password: backupPassword)
+        try check(backup.library.trainingDraft == nil && backup.library.entries == original.snapshot.entries,
+                  "backup omitted saved records or included a draft")
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let clean = LocalLibrary(directory: directory)
+        let cleanPassword = "clean-fixture-2026"
+        let initial = try await clean.create(password: cleanPassword, recovery: "clean-recovery-fixture")
+        let preview = await clean.previewRestore(backup, into: initial.snapshot)
+        let ids = Set(preview.selected.map(\.id))
+        try check(!ids.isEmpty && ids.count == original.snapshot.entries.count, "clean preview missed records")
+        let restored = try await clean.restore(backup, selected: ids, session: initial, applicationPassword: cleanPassword)
+        let reopened = try await clean.unlock(password: cleanPassword)
+        let repeated = await clean.previewRestore(backup, into: reopened.snapshot)
+        try check(reopened.snapshot == restored.snapshot && repeated.selected.isEmpty &&
+                  repeated.identical == ids.count, "restore duplicated records or did not persist")
     }
 
     private static func verifyTraining(store: LocalLibrary, key: Data) async throws {

@@ -15,7 +15,9 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-26
+    # Use the Intel simulator pool while hosted Apple Silicon capacity is limited.
+    # The device build below still targets and verifies arm64.
+    runs-on: macos-26-intel
     defaults:
       run:
         working-directory: JianXu

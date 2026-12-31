@@ -304,7 +304,8 @@ import SwiftUI
             Text("第一轮有效练习时长").foregroundStyle(.secondary)
             Text(Self.duration(current.rounds.first?.practice ?? 0)).font(.title.monospacedDigit())
             Text("共 \(current.rounds.count) 轮 · 恢复 \(current.recoveryCount) 次")
-            Text((current.approximateEnd ? "有效总时长约 " : "有效总时长 ") + Self.duration(current.effectiveSeconds))
+            Text((current.approximateEnd || current.estimatedPractice > 0 ? "有效总时长约 " : "有效总时长 ") + Self.duration(current.reviewSeconds))
+            if current.estimatedPractice > 0 { Text("含中断期间补记练习约 \(current.estimatedPractice) 秒") }
             Text("结束于第 \(current.rounds.count) 轮 · \(current.lastStage) · " + current.resolvedReview.answer.rawValue)
             if let event = current.resolvedReview.event { Text(event.moment.label).font(.footnote) }
             DisclosureGroup("时长明细") {

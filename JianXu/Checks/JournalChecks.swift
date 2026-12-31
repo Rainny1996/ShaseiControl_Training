@@ -97,6 +97,15 @@ extension LibraryChecks {
         training.addElapsed(15)
         training.finish(at: day.addingTimeInterval(45), ending: .marked)
         let identity = training.resolvedReview.event?.id
+        var interrupted = TrainingTimeline(date: day, configuration: "估计")
+        interrupted.addElapsed(10)
+        interrupted.interrupt(at: day.addingTimeInterval(10))
+        interrupted.resume(at: day.addingTimeInterval(40))
+        interrupted.finish(at: day.addingTimeInterval(40), ending: .ordinary)
+        try check(interrupted.setEstimatedPractice(20, interruption: 0) && interrupted.reviewSeconds == 30 &&
+                  interrupted.effectiveSeconds == 10 && interrupted.rounds[0].interrupted, "estimated time changed measured sample")
+        try check(!interrupted.setEstimatedPractice(31, interruption: 0) && interrupted.estimatedPractice == 20, "invalid estimate saved")
+        try check(interrupted.setEstimatedPractice(0, interruption: 0) && interrupted.reviewSeconds == 10, "clear estimate")
         var shifted = training
         try shifted.moveBoundary(round: 0, adjustment: false, seconds: 25)
         try check(shifted.rounds[0].adjustment == 20 && shifted.effectiveSeconds == 45 &&

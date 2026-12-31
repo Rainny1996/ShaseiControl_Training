@@ -49,6 +49,19 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     var review: TrainingReview?
     private(set) var originalFinish: Date?
     private(set) var interruptionLog: [DateInterval]?
+    private(set) var estimatedPracticeByInterruption: [Int: Int]?
+
+    var estimatedPractice: Int { estimatedPracticeByInterruption?.values.reduce(0, +) ?? 0 }
+    var reviewSeconds: Double { effectiveSeconds + Double(estimatedPractice) }
+
+    mutating func setEstimatedPractice(_ seconds: Int, interruption index: Int) -> Bool {
+        guard phase == .finished, let spans = interruptionLog, spans.indices.contains(index),
+              seconds >= 0, Double(seconds) <= spans[index].duration else { return false }
+        var estimates = estimatedPracticeByInterruption ?? [:]
+        estimates[index] = seconds == 0 ? nil : seconds
+        estimatedPracticeByInterruption = estimates.isEmpty ? nil : estimates
+        return true
+    }
 
     init(id: UUID = UUID(), date: Date, timeZone: String = TimeZone.current.identifier,
          configuration: String, condition: PracticeCondition = .unknown, reminderPlan: ReminderPlan? = nil) {
@@ -295,6 +308,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
                 retained.append(pause)
             }
             interruptionLog = retained
+            estimatedPracticeByInterruption = estimatedPracticeByInterruption?.filter { $0.key < retained.count }
             totalInterruption = retained.reduce(0) { $0 + $1.duration }
         }
         originalFinish = originalFinish ?? oldEnd

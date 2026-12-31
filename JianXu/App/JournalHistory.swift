@@ -50,6 +50,13 @@ struct TrainingQuestions: View {
             ChoiceField(title: "结束原因", choice: review.reason,
                         options: ["主动完成", "疲劳", "不适", "外界打断", "其他"])
         }
+        if let spans = training.interruptionLog, !spans.isEmpty {
+            DisclosureGroup("补记中断期间的练习") {
+                ForEach(spans.indices, id: \.self) { index in
+                    InterruptionEstimate(training: $training, index: index, span: spans[index])
+                }
+            }
+        }
         DisclosureGroup("逐轮补评") {
             ForEach(training.rounds.indices, id: \.self) { index in
                 if training.rounds[index].adjustment != nil {
@@ -66,6 +73,28 @@ struct TrainingQuestions: View {
             }
         }
         BackgroundFields(background: review.background, items: items)
+    }
+}
+
+private struct InterruptionEstimate: View {
+    @Binding var training: TrainingTimeline
+    let index: Int
+    let span: DateInterval
+    @State private var input = ""
+
+    var body: some View {
+        let saved = training.estimatedPracticeByInterruption?[index] ?? 0
+        let maximum = Int(span.duration)
+        VStack(alignment: .leading) {
+            Text("第 \(index + 1) 次中断 · \(maximum) 秒 · 已补约 \(saved) 秒")
+            TextField("实际练习秒数，填 0 可清除", text: $input).keyboardType(.numberPad)
+            if let seconds = Int(input), (0...maximum).contains(seconds) {
+                Text("补记后有效总时长约 " + TrainingScreen.duration(training.reviewSeconds + Double(seconds - saved)))
+                Button("确认补记") {
+                    if training.setEstimatedPractice(seconds, interruption: index) { input = "" }
+                }
+            } else if !input.isEmpty { Text("请输入 0 至 \(maximum) 的整数。") }
+        }
     }
 }
 
@@ -246,7 +275,8 @@ private extension LibrarySnapshot.Entry {
     var summary: String {
         var text = title + " · " + moment.label + " · \(events.count) 次事件"
         if let training {
-            text += " · \(training.configuration) · \(training.rounds.count) 轮 · \(Int(training.effectiveSeconds)) 秒"
+            text += " · \(training.configuration) · \(training.rounds.count) 轮 · \(Int(training.reviewSeconds)) 秒"
+            if training.estimatedPractice > 0 { text += "（含估计练习 \(training.estimatedPractice) 秒）" }
             text += comparable ? " · 首轮可比" : " · 首轮单列"
         }
         if let activity, let end = activity.end, let total = activity.elapsed(at: end) {
@@ -328,7 +358,8 @@ private struct JournalDetails: View {
         Text(row.moment.label)
         if let training = row.training {
             Text(training.configuration)
-            Text((training.approximateEnd ? "有效总时长约 " : "有效总时长 ") + TrainingScreen.duration(training.effectiveSeconds))
+            Text((training.approximateEnd || training.estimatedPractice > 0 ? "有效总时长约 " : "有效总时长 ") + TrainingScreen.duration(training.reviewSeconds))
+            if training.estimatedPractice > 0 { Text("含中断期间补记练习约 \(training.estimatedPractice) 秒") }
             Text("第 \(training.rounds.count) 轮 · \(training.lastStage)结束")
             if let changes = training.changedFromRound {
                 Text("第 \(changes + 1) 轮起条件变化")

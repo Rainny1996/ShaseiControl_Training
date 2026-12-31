@@ -32,7 +32,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     }
 
     let id: UUID
-    let started: Date
+    private(set) var started: Date
     let timeZone: String
     let configuration: String
     let condition: PracticeCondition?
@@ -45,6 +45,9 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     private(set) var totalInterruption: TimeInterval = 0
     private(set) var ending: Ending?
     private(set) var endedAt: Date?
+    var review: TrainingReview?
+    private(set) var originalFinish: Date?
+    private(set) var interruptionLog: [DateInterval]?
 
     init(id: UUID = UUID(), date: Date, timeZone: String = TimeZone.current.identifier,
          configuration: String, condition: PracticeCondition = .unknown, reminderPlan: ReminderPlan? = nil) {
@@ -154,7 +157,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     @discardableResult mutating func resume(at date: Date, nextRound: Bool = false) -> Bool {
         guard canResume(at: date), let priorPhase, let interruptedAt,
               !nextRound || priorPhase == .adjustment else { return false }
-        totalInterruption += date.timeIntervalSince(interruptedAt)
+        recordInterruption(from: interruptedAt, until: date)
         phase = priorPhase
         self.priorPhase = nil
         self.interruptedAt = nil
@@ -165,12 +168,103 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     mutating func finish(at date: Date, ending: Ending) {
         guard phase != .finished else { return }
         cancelFocus()
-        if let interruptedAt { totalInterruption += max(0, date.timeIntervalSince(interruptedAt)) }
+        if let interruptedAt { recordInterruption(from: interruptedAt, until: date) }
         phase = .finished
         self.ending = ending
         endedAt = date
+        originalFinish = date
+        review = resolvedReview
         interruptedAt = nil
         priorPhase = nil
+    }
+
+    private mutating func recordInterruption(from start: Date, until end: Date) {
+        let span = DateInterval(start: start, end: max(start, end))
+        totalInterruption += span.duration
+        interruptionLog = (interruptionLog ?? []) + [span]
+    }
+
+    var resolvedReview: TrainingReview {
+        if let review { return review }
+        guard ending == .marked, let end = endedAt else { return TrainingReview() }
+        // Read old marks deterministically, without modifying an unlocked snapshot.
+        let event = PersonalEvent(id: id, moment: JournalMoment(end), source: "个人训练",
+                                  markedAt: end, round: rounds.count, stage: lastStage)
+        return TrainingReview(answer: .occurred, event: event)
+    }
+
+    var lastStage: String { rounds.last?.adjustment == nil ? "练习" : "调节" }
+
+    mutating func updateReview(_ value: TrainingReview) {
+        guard phase == .finished else { return }
+        review = value
+        ending = value.answer == .occurred ? .marked : .ordinary
+    }
+
+    mutating func moveStart(to date: Date) {
+        guard let end = endedAt else { return }
+        let delta = date.timeIntervalSince(started)
+        guard end.addingTimeInterval(delta) <= Date() else { return }
+        var value = resolvedReview
+        if var event = value.event, let time = event.moment.instant {
+            event.moment = JournalMoment(time.addingTimeInterval(delta), event.moment.precision)
+            event.markedAt = event.markedAt?.addingTimeInterval(delta)
+            value.event = event
+        }
+        started = date
+        endedAt = end.addingTimeInterval(delta)
+        originalFinish = originalFinish?.addingTimeInterval(delta)
+        interruptionLog = interruptionLog?.map { DateInterval(start: $0.start.addingTimeInterval(delta), duration: $0.duration) }
+        updateReview(value)
+    }
+
+    mutating func recall(_ feeling: Feeling?, index: Int) {
+        guard rounds.indices.contains(index), rounds[index].adjustment != nil else { return }
+        var details = resolvedReview
+        rounds[index].feeling = feeling
+        if !details.recalled.contains(index) { details.recalled.append(index) }
+        updateReview(details)
+    }
+
+    mutating func correctBoundary(round index: Int, adjustment: Bool, seconds: Double,
+                                  estimated: Bool) throws {
+        guard phase == .finished, rounds.indices.contains(index), seconds.isFinite, seconds >= 0,
+              let oldEnd = endedAt, var event = resolvedReview.event else {
+            throw LocalLibrary.Failure.malformed
+        }
+        let chosen = rounds[index]
+        guard seconds <= (adjustment ? chosen.adjustment ?? -1 : chosen.practice) else {
+            throw LocalLibrary.Failure.malformed
+        }
+        let oldTotal = effectiveSeconds
+        rounds = Array(rounds.prefix(index + 1))
+        if adjustment {
+            rounds[index].adjustment = seconds
+        } else {
+            rounds[index].practice = seconds
+            rounds[index].adjustment = nil
+            rounds[index].feeling = nil
+        }
+        var end = oldEnd.addingTimeInterval(effectiveSeconds - oldTotal)
+        if let log = interruptionLog {
+            end = started.addingTimeInterval(effectiveSeconds)
+            var retained: [DateInterval] = []
+            for pause in log where pause.start < end {
+                end.addTimeInterval(pause.duration)
+                retained.append(pause)
+            }
+            interruptionLog = retained
+            totalInterruption = retained.reduce(0) { $0 + $1.duration }
+        }
+        originalFinish = originalFinish ?? oldEnd
+        endedAt = min(end, oldEnd)
+        event.round = index + 1
+        event.stage = lastStage
+        event.moment = JournalMoment(min(end, oldEnd), estimated ? .estimate : .exact)
+        var details = resolvedReview
+        details.event = event
+        details.recalled.removeAll { $0 > index }
+        updateReview(details)
     }
 }
 

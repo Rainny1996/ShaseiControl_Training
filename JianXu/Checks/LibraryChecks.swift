@@ -69,6 +69,7 @@ import Foundation
         try check(reopened.snapshot == snapshot, "new password failed to restore saved state")
         try await verifyTraining(store: restarted, key: reopened.key)
         try await verifyReminderDraft(store: restarted, key: reopened.key, password: newPassword)
+        try await verifyJournal(store: restarted, key: reopened.key, password: newPassword)
         print("PASS: onboarding, wrong credentials, reopen, snapshot consistency, demo isolation, recovery rotation")
     }
 

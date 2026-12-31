@@ -82,5 +82,17 @@ final class NavigationTests: XCTestCase {
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
         XCTAssertTrue(app.staticTexts["个人训练"].waitForExistence(timeout: 5))
+        app.buttons["tab-home"].tap()
+        app.buttons["open-private"].tap()
+        app.buttons["private-solo"].tap()
+        app.buttons["private-backfill"].tap()
+        let add = app.buttons["add-private-event"]
+        XCTAssertTrue(add.waitForExistence(timeout: 10))
+        add.tap()
+        let saveJournal = app.buttons["save-journal"]
+        if !saveJournal.isHittable { app.swipeUp() }
+        XCTAssertTrue(saveJournal.waitForExistence(timeout: 5))
+        saveJournal.tap()
+        XCTAssertTrue(app.staticTexts["个人活动"].firstMatch.waitForExistence(timeout: 10))
     }
 }

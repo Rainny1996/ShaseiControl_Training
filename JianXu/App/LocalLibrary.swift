@@ -7,12 +7,18 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
         var date: Date
         var title: String
         var training: TrainingTimeline? = nil
+        var activity: PrivateActivity?
+        var standalone: PersonalEvent?
+        var revisions: [Entry]?
+        var editedAt: Date?
     }
 
     var configurationName = "默认配置"
     var trainingPreferences: TrainingPreferences?
     var entries: [Entry] = []
     var trainingDraft: TrainingCheckpoint? = nil
+    var privateDraft: PrivateActivity?
+    var items: [JournalItem]?
 
     static let demonstration: Self = {
         let now = Date()
@@ -29,7 +35,8 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
             item.finish(at: date.addingTimeInterval(item.effectiveSeconds), ending: .ordinary)
             entries.append(Entry(id: item.id, date: date, title: "个人训练", training: item))
         }
-        entries.append(Entry(id: UUID(), date: now.addingTimeInterval(-6 * 86400), title: "私人记录"))
+        let sample = PrivateActivity(kind: .solo, live: false, at: now.addingTimeInterval(-6 * 86400))
+        entries.append(Entry(activity: sample))
         return Self(configurationName: "演示配置", trainingPreferences: TrainingPreferences(adaptive: true),
                     entries: entries)
     }()
@@ -108,6 +115,7 @@ actor LocalLibrary {
 
     func checkpointTraining(_ checkpoint: TrainingCheckpoint, key: Data) throws -> Session {
         try updateTraining(key: key) { snapshot in
+            guard snapshot.privateDraft == nil else { throw Failure.staleSession }
             guard !snapshot.entries.contains(where: { $0.id == checkpoint.timeline.id }) else { return }
             guard snapshot.trainingDraft == nil || snapshot.trainingDraft?.timeline.id == checkpoint.timeline.id else {
                 throw Failure.staleSession
@@ -116,19 +124,28 @@ actor LocalLibrary {
         }
     }
 
-    func completeTraining(_ timeline: TrainingTimeline, save: Bool, key: Data) throws -> Session {
+    func completeTraining(_ timeline: TrainingTimeline, save: Bool, key: Data,
+                          keepEvent: Bool = false) throws -> Session {
         try updateTraining(key: key) { snapshot in
+            guard snapshot.privateDraft == nil else { throw Failure.staleSession }
             guard snapshot.trainingDraft == nil || snapshot.trainingDraft?.timeline.id == timeline.id else {
                 throw Failure.staleSession
             }
             if save {
                 guard timeline.phase == .finished else { throw Failure.malformed }
                 if !snapshot.entries.contains(where: { $0.id == timeline.id }) {
-                    snapshot.entries.insert(.init(id: timeline.id, date: timeline.started,
-                                                 title: "个人训练", training: timeline), at: 0)
+                    try snapshot.storeEntry(.init(training: timeline))
                 }
+            } else if keepEvent, let event = timeline.resolvedReview.event {
+                try snapshot.storeEntry(.init(event: event))
             }
             snapshot.trainingDraft = nil
+        }
+    }
+
+    func applyJournal(_ change: JournalChange, key: Data) throws -> Session {
+        try updateTraining(key: key) { snapshot in
+            try snapshot.apply(change)
         }
     }
 

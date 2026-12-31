@@ -75,6 +75,11 @@ import Foundation
         mutate { $0.describeStop(feeling) }
     }
 
+    func updateFinished(_ value: TrainingTimeline) {
+        guard value.phase == .finished, timeline?.id == value.id else { return }
+        timeline = value
+    }
+
     @discardableResult func interrupt() -> Bool {
         guard let timeline, [.practice, .adjustment].contains(timeline.phase) else { return false }
         mutate { $0.interrupt(at: Date()) }

@@ -35,6 +35,10 @@ import AVFoundation
     @StateObject private var coach = TrainingController()
     @StateObject private var voice = TrainingVoice()
     @State private var trainingOpen = false
+    @State private var journal: JournalDestination?
+    @State private var journalError = ""
+    @State private var pendingActivityID: UUID?
+    @State private var followUp: ActivityBackground?
     @State private var trainingSaving = false
     @State private var trainingNotice = ""
     @State private var trainingWrite: Task<Void, Never>?
@@ -55,13 +59,22 @@ import AVFoundation
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(.background)
                 .accessibilityLabel("间序已遮挡")
+            } else if unlocked, let journal, let snapshot {
+                journalScreen(journal, library: snapshot)
+                    .background(InteractionObserver { lastInteraction = ContinuousClock().now })
             } else if unlocked && trainingOpen {
                 TrainingScreen(coach: coach, voice: voice, configuration: snapshot?.configurationName ?? "默认配置",
                                preferences: snapshot?.trainingPreferences ?? TrainingPreferences(),
                                history: snapshot?.entries.compactMap(\.training) ?? [],
                                demo: demo != nil,
+                               library: snapshot ?? LibrarySnapshot(),
+                               saveThenRecord: { info in
+                                   followUp = info
+                                   concludeTraining(true)
+                               },
+                               discardKeepingEvent: { concludeTraining(false, keepEvent: true) },
                                notice: trainingNotice, saving: trainingSaving,
-                               checkpoint: checkpointTraining, close: closeTraining, conclude: concludeTraining)
+                               checkpoint: checkpointTraining, close: closeTraining, conclude: { concludeTraining($0) })
                     .background(InteractionObserver { lastInteraction = ContinuousClock().now })
             } else if unlocked {
                 libraryTabs
@@ -85,7 +98,9 @@ import AVFoundation
                 if unlocked, activeTraining, phase == .active, coach.uptime - lastCheckpoint >= 5 {
                     checkpointTraining()
                 }
-                if unlocked, !activeTraining, lastInteraction.duration(to: ContinuousClock().now) >= .seconds(60) { lock() }
+                let timingPrivate = snapshot?.privateDraft.map { $0.running && !$0.paused } ?? false
+                if unlocked, !activeTraining, !timingPrivate,
+                   lastInteraction.duration(to: ContinuousClock().now) >= .seconds(60) { lock() }
             }
         }
         .onChange(of: phase) { _, next in
@@ -189,9 +204,21 @@ import AVFoundation
                             Text("当前配置")
                         }
                         Section {
-                            Button(coach.timeline == nil && snapshot?.trainingDraft == nil ? "开始停动训练" : "查看上次草稿") {
-                                openTraining()
-                            }.disabled(busy)
+                            if let draft = snapshot?.privateDraft {
+                                Button("查看私人活动草稿") {
+                                    if draft.running { journal = .live(draft, confirm: true) }
+                                    else { journal = .edit(.init(activity: draft), existing: false) }
+                                }
+                            } else {
+                                Button(coach.timeline == nil && snapshot?.trainingDraft == nil ? "开始停动训练" : "查看上次草稿") {
+                                    openTraining()
+                                }
+                            }
+                            Button("私人活动记录") { journal = .create(nil) }
+                                .accessibilityIdentifier("open-private")
+                        }.disabled(busy)
+                        if !journalError.isEmpty {
+                            Text(journalError).foregroundStyle(.red)
                         }
                         if demo == nil {
                             Section {
@@ -206,27 +233,13 @@ import AVFoundation
                 }
               case .history:
                 NavigationStack {
-                    List {
-                        if let entries = snapshot?.entries, !entries.isEmpty {
-                            ForEach(entries) { entry in
-                                if let training = entry.training {
-                                    DisclosureGroup {
-                                        Text(training.configuration)
-                                        Text("有效总时长 " + TrainingScreen.duration(training.effectiveSeconds))
-                                        if let ending = training.ending { Text(ending.rawValue) }
-                                        ReminderReport(training: training)
-                                    } label: {
-                                        HStack { Text(entry.title); Spacer(); Text(entry.date, style: .date) }
-                                    }
-                                } else {
-                                    HStack { Text(entry.title); Spacer(); Text(entry.date, style: .date) }
-                                }
-                            }
-                        } else {
-                            ContentUnavailableView("暂无记录", systemImage: "clock")
+                    JournalHistory(library: snapshot ?? LibrarySnapshot(), navigate: { journal = $0 },
+                                   commit: commitJournal)
+                        .disabled(busy)
+                        .toolbar { lockButton }
+                        .safeAreaInset(edge: .bottom) {
+                            if !journalError.isEmpty { Text(journalError).foregroundStyle(.red) }
                         }
-                    }.navigationTitle("历史")
-                    .toolbar { lockButton }
                 }
               case .analysis:
                 NavigationStack {
@@ -353,14 +366,87 @@ import AVFoundation
         .onDisappear { voice.clearPreview() }
     }
 
+    private func journalScreen(_ route: JournalDestination, library: LibrarySnapshot) -> some View {
+        NavigationStack {
+            Group {
+                switch route {
+                case .create(let context):
+                    ActivityStart(followUp: context,
+                                  timerAvailable: library.trainingDraft == nil && library.privateDraft == nil,
+                                  navigate: { journal = $0 }, commit: commitJournal)
+                case .items:
+                    ItemManager(items: library.items ?? [], commit: commitJournal)
+                case .live(let draft, let confirm):
+                    PrivateTimer(activity: draft, confirm: confirm, commit: commitJournal)
+                case .edit(let entry, let existing):
+                    JournalEditor(entry: entry, existing: existing, items: library.items ?? [], commit: commitJournal)
+                        .id(entry.id)
+                }
+            }
+            .disabled(busy)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("返回") {
+                        if case .items = route { journal = .create(nil) }
+                        else { journal = nil }
+                        journalError = ""
+                    }.disabled(busy)
+                }
+                lockButton
+            }
+            .safeAreaInset(edge: .top) {
+                VStack {
+                    if demo != nil { Label("演示资料", systemImage: "flask") }
+                    if !journalError.isEmpty { Text(journalError).foregroundStyle(.red) }
+                }
+            }
+        }
+    }
+
+    private func commitJournal(_ change: JournalChange, next: JournalDestination?) {
+        guard !busy, let session else { return }
+        lastInteraction = ContinuousClock().now
+        journalError = ""
+        if var draft = demo {
+            do {
+                try draft.apply(change)
+                demo = draft
+                journal = next
+                if next == nil { tab = .history }
+            } catch { journalError = "保存失败，请核对活动时间和事件。" }
+            return
+        }
+        if case .checkpoint(let draft) = change { pendingActivityID = draft.id }
+        busy = true
+        let request = revision
+        let prior = trainingWrite
+        trainingWrite = Task {
+            await prior?.value
+            do {
+                let updated = try await library.applyJournal(change, key: session.key)
+                guard revision == request else { return }
+                self.session = updated
+                journal = next
+                if next == nil { tab = .history }
+            } catch {
+                guard revision == request else { return }
+                journalError = "写入失败，请核对时间或重试。"
+            }
+            pendingActivityID = nil
+            busy = false
+        }
+    }
+
     private func switchDemo(_ enable: Bool) {
         guard !busy else { return }
-        if demo == nil && session?.snapshot.trainingDraft != nil {
-            message = "请先处理本机训练草稿。"
+        if snapshot?.privateDraft != nil || snapshot?.trainingDraft != nil {
+            message = "请先处理当前计时草稿。"
             tab = .settings
             return
         }
         demo = enable ? .demonstration : nil
+        journalError = ""
         showPreferences = false
         configuration = snapshot?.configurationName ?? ""
         preferences = snapshot?.trainingPreferences ?? TrainingPreferences()
@@ -524,13 +610,18 @@ import AVFoundation
         }
     }
 
-    private func concludeTraining(_ save: Bool) {
+    private func concludeTraining(_ save: Bool, keepEvent: Bool = false) {
         guard !trainingSaving, let timeline = coach.timeline else { return }
         if var demo {
             demo.trainingDraft = nil
-            if save {
-                demo.entries.insert(.init(id: timeline.id, date: timeline.started,
-                                          title: "个人训练", training: timeline), at: 0)
+            do {
+                if save { try demo.storeEntry(.init(training: timeline)) }
+                else if keepEvent, let event = timeline.resolvedReview.event {
+                    try demo.storeEntry(.init(event: event))
+                }
+            } catch {
+                trainingNotice = "事件保存失败，请重试。"
+                return
             }
             self.demo = demo
             finishTrainingUI(save)
@@ -539,7 +630,7 @@ import AVFoundation
         guard let key = session?.key else { return }
         trainingSaving = true
         queueTrainingWrite(final: true, save: save) {
-            try await library.completeTraining(timeline, save: save, key: key)
+            try await library.completeTraining(timeline, save: save, key: key, keepEvent: keepEvent)
         }
     }
 
@@ -558,6 +649,7 @@ import AVFoundation
             } catch {
                 guard revision == request else { return }
                 trainingSaving = false
+                if final { followUp = nil }
                 trainingNotice = "本次写入未完成。内容仍可重试；请先保留应用。"
             }
         }
@@ -571,6 +663,8 @@ import AVFoundation
         trainingNotice = ""
         lastInteraction = ContinuousClock().now
         tab = save ? .history : .home
+        if let followUp, save { journal = .create(followUp) }
+        followUp = nil
     }
 
     private func clearCredentialProposal() {
@@ -587,6 +681,18 @@ import AVFoundation
     }
 
     private func lock() {
+        if demo == nil, let key = session?.key, let id = pendingActivityID ?? snapshot?.privateDraft?.id {
+            let prior = trainingWrite
+            let now = Date()
+            trainingWrite = Task {
+                await prior?.value
+                _ = try? await library.applyJournal(.leave(id, now), key: key)
+            }
+        }
+        pendingActivityID = nil
+        journal = nil
+        journalError = ""
+        followUp = nil
         voice.stop()
         if coach.interrupt() { checkpointTraining() }
         coach.reset()

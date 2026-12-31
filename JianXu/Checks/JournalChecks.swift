@@ -1,0 +1,82 @@
+import Foundation
+
+extension LibraryChecks {
+    static func verifyJournal(store: LocalLibrary, key: Data, password: String) async throws {
+        let day = Date(timeIntervalSince1970: 1_700_000_000)
+        var model = LibrarySnapshot()
+        let dateOnly = PrivateActivity(kind: .solo, live: false, at: day)
+        let other = PrivateActivity(kind: .partner, live: false, at: day)
+        try model.storeEntry(.init(activity: dateOnly))
+        try model.storeEntry(.init(activity: other))
+        try check(model.timeline.count == 2 && model.entries.count == 2 &&
+                  model.timeline.allSatisfy { $0.moment.instant == nil }, "date-only sessions merged or given an instant")
+        try check(model.interval(before: day.addingTimeInterval(86400)).contains("不确定"), "false exact interval")
+
+        var live = PrivateActivity(kind: .solo, live: true, at: day)
+        live.leave(at: day.addingTimeInterval(60))
+        live.returnAt(day.addingTimeInterval(660))
+        live.splits = [day.addingTimeInterval(670)]
+        let end = day.addingTimeInterval(720)
+        try check(live.elapsed(at: end) == 720, "lock screen deducted")
+        live.togglePause(at: day.addingTimeInterval(675))
+        live.togglePause(at: day.addingTimeInterval(705))
+        live.appendEvent(at: JournalMoment(end), marked: true)
+        live.appendEvent(at: JournalMoment(end), marked: true)
+        try check(live.running && live.events[0].id != live.events[1].id, "mark ended or merged events")
+        _ = try await store.applyJournal(.checkpoint(live), key: key)
+        let reopened = try await store.unlock(password: password)
+        try check(reopened.snapshot.privateDraft == live, "draft failed to reopen")
+        let conflicting = TrainingTimeline(date: day, configuration: "conflict")
+        try await rejects("two drafts allowed") {
+            _ = try await store.checkpointTraining(TrainingCheckpoint(timeline: conflicting, savedAt: day), key: key)
+        }
+        live.finish(at: end)
+        try check(live.elapsed(at: end) == 690, "manual pause mismatch")
+        let row = LibrarySnapshot.Entry(activity: live)
+        let first = try await store.applyJournal(.save(row, editing: false), key: key)
+        let second = try await store.applyJournal(.save(row, editing: false), key: key)
+        try check(first.snapshot == second.snapshot && second.snapshot.privateDraft == nil,
+                  "private retry changed state")
+        let kept = try await store.applyJournal(.remove(row.id, keepEvents: true), key: key)
+        let detached = kept.snapshot.entries.compactMap(\.standalone)
+        try check(Set(detached.map(\.id)) == Set(live.events.map(\.id)) &&
+                  detached.allSatisfy { $0.round == nil && $0.markedAt == nil }, "retained event identity or privacy")
+
+        let tool = JournalItem(name: "private-marker")
+        var corrected = dateOnly
+        corrected.background.items = [tool.id]
+        try model.apply(.item(tool))
+        try model.storeEntry(.init(activity: corrected), editing: true)
+        corrected.background.note = "second edit"
+        try model.storeEntry(.init(activity: corrected), editing: true)
+        try model.apply(.erase(tool.id))
+        let changed = model.entries.first { $0.id == corrected.id }
+        try check(changed?.revisions?.count == 2 && changed?.background.items.isEmpty == true &&
+                  changed?.revisions?.allSatisfy { $0.background.items.isEmpty } == true, "item history leak")
+        try model.removeEntry(corrected.id, keepEvents: false)
+        try check(model.timeline.count == 1 && model.entries.count == 1, "linked deletion")
+
+        var log = LibrarySnapshot()
+        let reference = day.addingTimeInterval(5 * 86400)
+        var activity = PrivateActivity(kind: .solo, live: false, at: day)
+        activity.changeStart(to: JournalMoment(day))
+        try log.storeEntry(.init(activity: activity))
+        try check(log.interval(before: reference).contains("5 天"), "initial interval")
+        activity.changeStart(to: JournalMoment(day.addingTimeInterval(4 * 86400)))
+        try log.storeEntry(.init(activity: activity), editing: true)
+        try check(log.interval(before: reference).contains("1 天"), "interval correction")
+        var training = TrainingTimeline(date: day, configuration: "end")
+        training.addElapsed(30)
+        training.switchPhase()
+        training.addElapsed(15)
+        training.finish(at: day.addingTimeInterval(45), ending: .marked)
+        let identity = training.resolvedReview.event?.id
+        try training.correctBoundary(round: 0, adjustment: true, seconds: 8, estimated: true)
+        try check(training.effectiveSeconds == 38 && training.recoveryCount == 0 &&
+                  training.endedAt == day.addingTimeInterval(38) && training.resolvedReview.event?.id == identity &&
+                  training.resolvedReview.event?.moment.precision == .estimate, "late mark")
+        training.updateReview(TrainingReview(answer: .none))
+        try check(training.resolvedReview.event == nil && training.resolvedReview.answer == .none, "negative outcome")
+        print("PASS: private timing, dates, multi-event retry, draft exclusivity, retention, revisions, intervals, late marks")
+    }
+}

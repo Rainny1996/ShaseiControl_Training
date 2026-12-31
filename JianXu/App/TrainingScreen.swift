@@ -7,6 +7,9 @@ import SwiftUI
     let preferences: TrainingPreferences
     let history: [TrainingTimeline]
     let demo: Bool
+    let library: LibrarySnapshot
+    let saveThenRecord: (ActivityBackground) -> Void
+    let discardKeepingEvent: () -> Void
     let notice: String
     let saving: Bool
     let checkpoint: () -> Void
@@ -76,6 +79,9 @@ import SwiftUI
         .preferredColorScheme(.dark)
         .tint(Color(red: 0.56, green: 0.86, blue: 0.78))
         .confirmationDialog("丢弃本次训练？", isPresented: $showDiscard, titleVisibility: .visible) {
+            if coach.timeline?.resolvedReview.event != nil {
+                Button("只保留事件时间") { voice.stop(); discardKeepingEvent() }
+            }
             Button("丢弃", role: .destructive) { voice.stop(); conclude(false) }
         }
         .task {
@@ -122,6 +128,7 @@ import SwiftUI
         VStack(alignment: .leading, spacing: 18) {
             Text("准备").font(.largeTitle.bold())
             Text(configuration).foregroundStyle(.secondary)
+            Text(library.interval(before: Date())).font(.footnote).foregroundStyle(.secondary)
             Text("准备时间不计入训练。练习节奏由你决定，可以随时停下。")
             ReminderPreparation(condition: $condition, history: history, preferences: preferences,
                                 enabled: voice.enabled, demo: demo)
@@ -298,7 +305,17 @@ import SwiftUI
             Text(Self.duration(current.rounds.first?.practice ?? 0)).font(.title.monospacedDigit())
             Text("共 \(current.rounds.count) 轮 · 恢复 \(current.recoveryCount) 次")
             Text("有效总时长 " + Self.duration(current.effectiveSeconds))
-            if let ending = current.ending { Text(ending.rawValue).foregroundStyle(.secondary) }
+            Text("结束于第 \(current.rounds.count) 轮 · \(current.lastStage) · " + current.resolvedReview.answer.rawValue)
+            if let event = current.resolvedReview.event { Text(event.moment.label).font(.footnote) }
+            DisclosureGroup("时长明细") {
+                let practice = current.rounds.map(\.practice)
+                let adjustment = current.rounds.compactMap(\.adjustment)
+                LabeledContent("累计练习", value: Self.duration(practice.reduce(0, +)))
+                LabeledContent("累计调节", value: Self.duration(adjustment.reduce(0, +)))
+                LabeledContent("中断", value: Self.duration(current.totalInterruption))
+                LabeledContent("最长练习", value: Self.duration(practice.max() ?? 0))
+                LabeledContent("最短练习", value: Self.duration(practice.min() ?? 0))
+            }
             roundSummary(current.rounds)
             ReminderReport(training: current)
         }
@@ -306,7 +323,6 @@ import SwiftUI
 
     private func review(_ current: TrainingTimeline) -> some View {
         VStack(alignment: .leading, spacing: 16) {
-            reviewSummary(current)
             primary(saving ? "正在保存…" : "保存并退出") { voice.stop(); conclude(true) }
                 .disabled(saving)
             if coach.undoUntil != nil {
@@ -314,6 +330,16 @@ import SwiftUI
                     if coach.undo() { announceAndCheckpoint("已撤销。") }
                 }.disabled(saving)
             }
+            TrainingQuestions(training: Binding(get: { coach.timeline ?? current }, set: { value in
+                coach.updateFinished(value)
+                checkpoint()
+            }), items: library.items ?? [])
+            .disabled(saving)
+            reviewSummary(current)
+            Button("保存并补记后续活动") {
+                voice.stop()
+                saveThenRecord(current.resolvedReview.background)
+            }.disabled(saving)
             Button("丢弃本次", role: .destructive) { showDiscard = true }
                 .disabled(saving)
         }

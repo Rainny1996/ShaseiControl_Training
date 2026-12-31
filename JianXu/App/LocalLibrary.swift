@@ -14,6 +14,21 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
     }
 
     var configurationName = "默认配置"
+
+    mutating func renameConfiguration(to name: String) {
+        guard name != configurationName else { return }
+        for index in entries.indices {
+            guard let record = entries[index].training else { continue }
+            let original = entries[index].revisions?.first?.training?.configuration
+            let custom = record.customConfigurationLabel ?? (original != nil && original != record.configuration)
+            if !custom {
+                entries[index].training?.configuration = name
+                entries[index].training?.customConfigurationLabel = false
+            }
+        }
+        trainingDraft?.timeline.configuration = name
+        configurationName = name
+    }
     var trainingPreferences: TrainingPreferences?
     var entries: [Entry] = []
     var trainingDraft: TrainingCheckpoint? = nil

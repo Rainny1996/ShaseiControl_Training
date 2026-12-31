@@ -194,7 +194,10 @@ struct JournalEditor: View {
                 MomentFields(label: "事件日期", moment: standalone.moment)
             } else if let training = Binding($entry.training) {
                 Section("训练记录") {
-                    TextField("配置名称", text: training.configuration)
+                    TextField("配置名称", text: Binding(get: { training.wrappedValue.configuration }, set: {
+                        training.wrappedValue.configuration = $0
+                        training.wrappedValue.customConfigurationLabel = true
+                    }))
                     DatePicker("开始时间", selection: Binding(
                         get: { training.wrappedValue.started },
                         set: { training.wrappedValue.moveStart(to: $0) }

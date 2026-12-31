@@ -35,6 +35,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     private(set) var started: Date
     let timeZone: String
     var configuration: String
+    var customConfigurationLabel: Bool?
     let condition: PracticeCondition?
     let reminderPlan: ReminderPlan?
     private(set) var changedFromRound: Int?

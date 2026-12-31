@@ -335,10 +335,12 @@ import SwiftUI
                     if coach.undo() { announceAndCheckpoint("已撤销。") }
                 }.disabled(saving)
             }
-            TrainingQuestions(training: Binding(get: { coach.timeline ?? current }, set: { value in
+            DisclosureGroup("补充感受或修正事件时间") {
+                TrainingQuestions(training: Binding(get: { coach.timeline ?? current }, set: { value in
                 coach.updateFinished(value)
                 checkpoint()
-            }), items: library.items ?? [])
+                }), items: library.items ?? [])
+            }
             .disabled(saving)
             reviewSummary(current)
             Button("保存并补记后续活动") {

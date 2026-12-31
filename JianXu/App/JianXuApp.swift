@@ -38,6 +38,7 @@ import AVFoundation
     @State private var journal: JournalDestination?
     @State private var journalError = ""
     @State private var pendingActivityID: UUID?
+    @State private var returnToPrivateTimer: UUID?
     @State private var followUp: ActivityBackground?
     @State private var trainingSaving = false
     @State private var trainingNotice = ""
@@ -514,6 +515,10 @@ import AVFoundation
                     return
                 }
                 session = result
+                if let draft = result.snapshot.privateDraft, draft.running, draft.id == returnToPrivateTimer {
+                    journal = .live(draft, confirm: true)
+                }
+                returnToPrivateTimer = nil
                 configuration = result.snapshot.configurationName
                 preferences = result.snapshot.trainingPreferences ?? TrainingPreferences()
                 recovering = false
@@ -554,7 +559,7 @@ import AVFoundation
         configurationFocused = false
         lastInteraction = ContinuousClock().now
         if var demo {
-            demo.configurationName = name
+            demo.renameConfiguration(to: name)
             demo.trainingPreferences = preferences
             self.demo = demo
             message = "演示配置已保存。"
@@ -562,7 +567,7 @@ import AVFoundation
         }
         guard let session else { return }
         var updated = session.snapshot
-        updated.configurationName = name
+        updated.renameConfiguration(to: name)
         updated.trainingPreferences = preferences
         busy = true
         let request = revision
@@ -683,6 +688,9 @@ import AVFoundation
     }
 
     private func lock() {
+        if demo == nil, case .live(let draft, _) = journal, draft.running {
+            returnToPrivateTimer = draft.id
+        }
         if demo == nil, let key = session?.key, let id = pendingActivityID ?? snapshot?.privateDraft?.id {
             let prior = trainingWrite
             let now = Date()

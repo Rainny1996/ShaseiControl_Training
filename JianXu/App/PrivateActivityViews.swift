@@ -282,6 +282,8 @@ struct ItemManager: View {
             }
             .pickerStyle(.segmented)
             .onChange(of: tags) { _, _ in draft = JournalItem(name: "") }
+            Text(tags ? "标签描述这次活动，例如「疲劳」。同一个标签可以用于多次活动。" : "物品记录本次用过的实体，例如「器具 A」。可同时选多个物品。")
+                .font(.footnote)
             Section(items.contains(where: { $0.id == draft.id }) ? "修改" : "新建") {
                 TextField("名称或代号", text: $draft.name)
                 if !tags {

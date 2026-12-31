@@ -55,8 +55,17 @@ extension LibraryChecks {
         try model.apply(.item(tool))
         try model.apply(.item(tag))
         try model.storeEntry(.init(activity: corrected), editing: true)
+        let stale = LibrarySnapshot.Entry(activity: corrected)
+        do {
+            try model.storeEntry(stale, editing: true)
+            throw CheckFailure.expectation("stale edit overwrote a newer revision")
+        } catch LocalLibrary.Failure.staleSession {}
+        guard var latest = model.entries.first(where: { $0.id == corrected.id }) else {
+            throw CheckFailure.expectation("missing first revision")
+        }
         corrected.background.note = "second edit"
-        try model.storeEntry(.init(activity: corrected), editing: true)
+        latest.activity = corrected
+        try model.storeEntry(latest, editing: true)
         try model.apply(.erase(tool.id))
         tag.name = "renamed"
         tag.archived = true

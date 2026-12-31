@@ -112,6 +112,45 @@ private struct BoundaryCorrection: View {
     }
 }
 
+private struct StageEditor: View {
+    @Binding var training: TrainingTimeline
+    @State private var index = 0
+    @State private var adjustment = false
+    @State private var input = ""
+
+    private var preview: TrainingTimeline? {
+        guard let value = Double(input) else { return nil }
+        var copy = training
+        do {
+            try copy.moveBoundary(round: index, adjustment: adjustment, seconds: value)
+            return copy
+        } catch { return nil }
+    }
+
+    var body: some View {
+        DisclosureGroup("修正停下或继续时间") {
+            Picker("轮次", selection: $index) {
+                ForEach(training.rounds.indices, id: \.self) { i in
+                    Text("第 \(i + 1) 轮").tag(i)
+                }
+            }
+            Picker("操作", selection: $adjustment) {
+                Text("停下来").tag(false)
+                Text("继续").tag(true)
+            }
+            TextField(adjustment ? "调节了多少秒后继续" : "练习了多少秒后停下", text: $input)
+                .keyboardType(.decimalPad)
+            if let next = preview {
+                let after = adjustment ? next.rounds[index + 1].practice : next.rounds[index].adjustment ?? 0
+                Text("相邻的下一段将为 \(TrainingScreen.duration(after))，总时长不变。")
+                Button("应用到预览") { training = next; input = "" }
+            } else if !input.isEmpty {
+                Text("请核对秒数。只能移动两个连续、未中断阶段之间的边界。")
+            }
+        }
+    }
+}
+
 struct JournalEditor: View {
     let original: LibrarySnapshot.Entry
     let existing: Bool
@@ -155,10 +194,12 @@ struct JournalEditor: View {
                 MomentFields(label: "事件日期", moment: standalone.moment)
             } else if let training = Binding($entry.training) {
                 Section("训练记录") {
+                    TextField("配置名称", text: training.configuration)
                     DatePicker("开始时间", selection: Binding(
                         get: { training.wrappedValue.started },
                         set: { training.wrappedValue.moveStart(to: $0) }
                     ), in: ...Date())
+                    StageEditor(training: training)
                     TrainingQuestions(training: training, items: items)
                 }
             }
@@ -171,7 +212,8 @@ struct JournalEditor: View {
                     else { commit(.save(candidate, editing: false), nil) }
                 }
                 .accessibilityIdentifier("save-journal")
-                .disabled(candidate.activity?.validation != nil || candidate == original && existing)
+                .disabled(candidate.activity?.validation != nil || candidate == original && existing ||
+                          candidate.training?.configuration.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true)
                 if !existing, entry.activity?.live == true {
                     Button("丢弃本次", role: .destructive) { discard = true }
                 }
@@ -201,7 +243,7 @@ private extension LibrarySnapshot.Entry {
     var summary: String {
         var text = title + " · " + moment.label + " · \(events.count) 次事件"
         if let training {
-            text += " · \(training.rounds.count) 轮 · \(Int(training.effectiveSeconds)) 秒"
+            text += " · \(training.configuration) · \(training.rounds.count) 轮 · \(Int(training.effectiveSeconds)) 秒"
             text += comparable ? " · 首轮可比" : " · 首轮单列"
         }
         if let activity, let end = activity.end, let total = activity.elapsed(at: end) {
@@ -220,7 +262,7 @@ struct JournalHistory: View {
     @State private var removal: LibrarySnapshot.Entry?
 
     private var rows: [LibrarySnapshot.Entry] {
-        library.entries.filter { filters.matches($0) }.sorted { $0.date > $1.date }
+        library.entries.filter { filters.matches($0, catalog: library.items ?? []) }.sorted { $0.date > $1.date }
     }
 
     var body: some View {
@@ -357,7 +399,8 @@ private struct JournalDetails: View {
                             ReviewAnswers(review: training.resolvedReview)
                             Text(training.configuration)
                         }
-                        if !earlier.background.tags.isEmpty { Text(earlier.background.tags) }
+                        let tags = earlier.background.tagNames(in: library.items ?? [])
+                        if !tags.isEmpty { Text(tags) }
                         if !earlier.background.note.isEmpty { Text(earlier.background.note) }
                         if let date = earlier.editedAt { Text(date.formatted()) }
                     }
@@ -370,7 +413,8 @@ private struct JournalDetails: View {
     @ViewBuilder private var context: some View {
         let info = row.background
         let names = (library.items ?? []).filter { info.items.contains($0.id) }.map(\.name)
-        let values = [info.lubricant, info.external, info.posture, info.environment, info.tags, info.note] + names
+        let tags = info.tagNames(in: library.items ?? [])
+        let values = [info.lubricant, info.external, info.posture, info.environment, tags, info.note] + names
         if values.contains(where: { !$0.isEmpty }) {
             Text(values.filter { !$0.isEmpty }.joined(separator: " · "))
         }
@@ -408,7 +452,7 @@ private struct HistoryFilters {
     var comparable = false
     var ending = ""
 
-    func matches(_ row: LibrarySnapshot.Entry) -> Bool {
+    func matches(_ row: LibrarySnapshot.Entry, catalog: [JournalItem]) -> Bool {
         let calendar = Calendar.current
         if range > 0, let earliest = calendar.date(byAdding: .day, value: 1 - range, to: calendar.startOfDay(for: Date())),
            row.date < earliest { return false }
@@ -429,8 +473,9 @@ private struct HistoryFilters {
         if !configuration.isEmpty && row.training?.configuration != configuration { return false }
         if !posture.isEmpty && !info.posture.localizedCaseInsensitiveContains(posture) { return false }
         if !external.isEmpty && !info.external.localizedCaseInsensitiveContains(external) { return false }
-        if !tag.isEmpty && !info.tags.localizedCaseInsensitiveContains(tag) { return false }
-        let fields = [row.training?.configuration ?? "", info.tags, info.note, info.external, info.environment, info.posture]
+        let names = info.tagNames(in: catalog)
+        if !tag.isEmpty && !names.localizedCaseInsensitiveContains(tag) { return false }
+        let fields = [row.training?.configuration ?? "", names, info.note, info.external, info.environment, info.posture]
         return search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
     }
 }
@@ -456,7 +501,7 @@ private struct HistoryFilterFields: View {
         select("润滑", $filters.lubricant, ["有", "无"])
         Picker("物品", selection: $filters.item) {
             Text("全部").tag(UUID?.none)
-            ForEach(items) { Text($0.name).tag(Optional($0.id)) }
+            ForEach(items.filter { !$0.isTag }) { Text($0.name).tag(Optional($0.id)) }
         }
         Toggle("仅看中断训练", isOn: $filters.interrupted)
         Toggle("仅看首轮可比训练", isOn: $filters.comparable)

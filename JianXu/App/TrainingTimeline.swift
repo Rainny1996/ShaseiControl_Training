@@ -34,7 +34,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     let id: UUID
     private(set) var started: Date
     let timeZone: String
-    let configuration: String
+    var configuration: String
     let condition: PracticeCondition?
     let reminderPlan: ReminderPlan?
     private(set) var changedFromRound: Int?
@@ -201,6 +201,29 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
 
     var approximateEnd: Bool {
         resolvedReview.event.map { $0.moment.precision != .exact } ?? false
+    }
+
+    // Move one boundary, preserving both the end instant and the combined
+    // duration of the adjacent stages. Never silently move an interruption.
+    mutating func moveBoundary(round index: Int, adjustment: Bool, seconds: Double) throws {
+        guard phase == .finished, seconds.isFinite, seconds >= 0, rounds.indices.contains(index),
+              !rounds[index].interrupted, let pause = rounds[index].adjustment else {
+            throw LocalLibrary.Failure.malformed
+        }
+        if adjustment {
+            guard rounds.indices.contains(index + 1), !rounds[index + 1].interrupted else {
+                throw LocalLibrary.Failure.malformed
+            }
+            let remaining = pause + rounds[index + 1].practice - seconds
+            guard remaining > 0 else { throw LocalLibrary.Failure.malformed }
+            rounds[index].adjustment = seconds
+            rounds[index + 1].practice = remaining
+        } else {
+            let remaining = rounds[index].practice + pause - seconds
+            guard seconds > 0, remaining >= 0 else { throw LocalLibrary.Failure.malformed }
+            rounds[index].practice = seconds
+            rounds[index].adjustment = remaining
+        }
     }
 
     mutating func updateEventPrecision(_ precision: JournalMoment.Precision) {

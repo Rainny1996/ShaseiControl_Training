@@ -51,7 +51,7 @@ struct ActivityStart: View {
             } footer: {
                 Text(timerAvailable ? "实时计时默认无声。补记可只填日期。" : "已有计时草稿，处理后才能新开计时。")
             }.disabled(kind == nil)
-            Button("物品管理") { navigate(.items) }
+            Button("物品与标签管理") { navigate(.items) }
         }
         .navigationTitle(followUp == nil ? "私人记录" : "补记后续活动")
     }
@@ -174,7 +174,7 @@ struct BackgroundFields: View {
             TextField("外部内容", text: $background.external)
             TextField("姿势", text: $background.posture)
             TextField("环境", text: $background.environment)
-            ForEach(items) { item in
+            ForEach(items.filter { !$0.isTag }) { item in
                 if !item.archived || background.items.contains(item.id) {
                     Toggle(item.name, isOn: Binding(
                         get: { background.items.contains(item.id) },
@@ -186,7 +186,23 @@ struct BackgroundFields: View {
                 }
             }
         }
-        TextField("标签，用逗号分隔", text: $background.tags)
+        DisclosureGroup("标签") {
+            ForEach(items.filter(\.isTag)) { item in
+                if !item.archived || background.tagIDs?.contains(item.id) == true {
+                    Toggle(item.name, isOn: Binding(
+                        get: { background.tagIDs?.contains(item.id) == true },
+                        set: { selected in
+                            var selectedIDs = background.tagIDs ?? []
+                            selectedIDs.removeAll { $0 == item.id }
+                            if selected { selectedIDs.append(item.id) }
+                            background.tagIDs = selectedIDs
+                        }
+                    ))
+                }
+            }
+            TextField("临时标签，用逗号分隔", text: $background.tags)
+            Text("常用标签在私人活动记录的「物品与标签管理」中维护。").font(.footnote)
+        }
         TextField("备注或心得", text: $background.note, axis: .vertical)
     }
 }
@@ -251,23 +267,47 @@ struct ItemManager: View {
     let commit: JournalCommit
     @State private var draft = JournalItem(name: "")
     @State private var erase: JournalItem?
+    @State private var tags = false
+
+    private var name: String { draft.name.trimmingCharacters(in: .whitespacesAndNewlines) }
+    private var duplicate: Bool {
+        tags && items.contains { $0.isTag && $0.id != draft.id && $0.name.localizedCaseInsensitiveCompare(name) == .orderedSame }
+    }
 
     var body: some View {
         Form {
-            Section("新建物品") {
-                TextField("名称或代号", text: $draft.name)
-                TextField("类别", text: $draft.category)
-                TextField("备注", text: $draft.note)
-                Button("保存物品") {
-                    commit(.item(draft), .items)
-                    draft = JournalItem(name: "")
-                }.disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            Picker("管理内容", selection: $tags) {
+                Text("物品").tag(false)
+                Text("标签").tag(true)
             }
-            ForEach(items) { item in
+            .pickerStyle(.segmented)
+            .onChange(of: tags) { _, _ in draft = JournalItem(name: "") }
+            Section(items.contains(where: { $0.id == draft.id }) ? "修改" : "新建") {
+                TextField("名称或代号", text: $draft.name)
+                if !tags {
+                    TextField("类别", text: $draft.category)
+                    TextField("备注", text: $draft.note)
+                }
+                if duplicate { Text("已有同名标签，请检查已归档的标签。") }
+                Button(tags ? "保存标签" : "保存物品") {
+                    var value = draft
+                    value.name = name
+                    value.tag = tags
+                    commit(.item(value), .items)
+                    draft = JournalItem(name: "")
+                }.disabled(name.isEmpty || duplicate)
+                if items.contains(where: { $0.id == draft.id }) {
+                    Button("取消修改") { draft = JournalItem(name: "") }
+                }
+            }
+            ForEach(items.filter { $0.isTag == tags }) { item in
                 Section(item.name) {
+                    Text("创建于 " + item.created.formatted(date: .numeric, time: .omitted)).font(.caption)
                     if !item.category.isEmpty { Text(item.category) }
                     if !item.note.isEmpty { Text(item.note) }
+                    Button("在顶部修改") { draft = item }
                     Button(item.archived ? "取消归档" : "归档") {
+                        if draft.id == item.id { draft = JournalItem(name: "") }
                         var updated = item
                         updated.archived.toggle()
                         commit(.item(updated), .items)
@@ -276,11 +316,14 @@ struct ItemManager: View {
                 }
             }
         }
-        .navigationTitle("物品管理")
-        .alert("清除物品与历史关联？", isPresented: Binding(
+        .navigationTitle("物品与标签管理")
+        .alert(tags ? "清除标签与历史关联？" : "清除物品与历史关联？", isPresented: Binding(
             get: { erase != nil }, set: { if !$0 { erase = nil } }
         ), presenting: erase) { item in
-            Button("清除", role: .destructive) { commit(.erase(item.id), .items) }
+            Button("清除", role: .destructive) {
+                if draft.id == item.id { draft = JournalItem(name: "") }
+                commit(.erase(item.id), .items)
+            }
             Button("取消", role: .cancel) {}
         } message: { item in
             Text("将移除「\(item.name)」及其历史关联。已导出的外部副本仍会保留。")

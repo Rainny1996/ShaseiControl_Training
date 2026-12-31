@@ -48,14 +48,26 @@ extension LibraryChecks {
                   detached.allSatisfy { $0.round == nil && $0.markedAt == nil }, "retained event identity or privacy")
 
         let tool = JournalItem(name: "private-marker")
+        var tag = JournalItem(name: "tag1", tag: true)
         var corrected = dateOnly
         corrected.background.items = [tool.id]
+        corrected.background.tagIDs = [tag.id]
         try model.apply(.item(tool))
+        try model.apply(.item(tag))
         try model.storeEntry(.init(activity: corrected), editing: true)
         corrected.background.note = "second edit"
         try model.storeEntry(.init(activity: corrected), editing: true)
         try model.apply(.erase(tool.id))
+        tag.name = "renamed"
+        tag.archived = true
+        try model.apply(.item(tag))
+        let tagText = model.entries.first { $0.id == corrected.id }?.background.tagNames(in: model.items ?? [])
+        try check(tagText == "renamed", "tag rename or archive detached a record")
+        try model.apply(.erase(tag.id))
         let changed = model.entries.first { $0.id == corrected.id }
+        try check(changed?.background.tagIDs == [] && changed?.revisions?.allSatisfy {
+            $0.background.tagIDs?.isEmpty != false
+        } == true, "tag remained in revisions")
         try check(changed?.revisions?.count == 2 && changed?.background.items.isEmpty == true &&
                   changed?.revisions?.allSatisfy { $0.background.items.isEmpty } == true, "item history leak")
         try model.removeEntry(corrected.id, keepEvents: false)
@@ -76,6 +88,11 @@ extension LibraryChecks {
         training.addElapsed(15)
         training.finish(at: day.addingTimeInterval(45), ending: .marked)
         let identity = training.resolvedReview.event?.id
+        var shifted = training
+        try shifted.moveBoundary(round: 0, adjustment: false, seconds: 25)
+        try check(shifted.rounds[0].adjustment == 20 && shifted.effectiveSeconds == 45 &&
+                  shifted.endedAt == training.endedAt && shifted.resolvedReview.event?.id == identity,
+                  "boundary changed end, total or event")
         var legacy = training
         legacy.review = nil
         let oldData = try JSONEncoder().encode(legacy)

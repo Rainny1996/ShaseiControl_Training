@@ -72,6 +72,9 @@ struct JournalItem: Codable, Identifiable, Equatable, Sendable {
     var note = ""
     var created = Date()
     var archived = false
+    var tag: Bool?
+
+    var isTag: Bool { tag == true }
 }
 
 struct ActivityBackground: Codable, Equatable, Sendable {
@@ -80,8 +83,19 @@ struct ActivityBackground: Codable, Equatable, Sendable {
     var posture = ""
     var environment = ""
     var items: [UUID] = []
+    var tagIDs: [UUID]?
     var tags = ""
     var note = ""
+
+    mutating func removeReference(_ id: UUID) {
+        items.removeAll { $0 == id }
+        tagIDs?.removeAll { $0 == id }
+    }
+
+    func tagNames(in catalog: [JournalItem]) -> String {
+        let names = catalog.filter { $0.isTag && tagIDs?.contains($0.id) == true }.map(\.name)
+        return ([tags] + names).filter { !$0.isEmpty }.joined(separator: "、")
+    }
 }
 
 struct PrivateActivity: Codable, Equatable, Identifiable, Sendable {
@@ -271,8 +285,8 @@ extension LibrarySnapshot.Entry {
     }
 
     mutating func scrubItem(_ id: UUID) {
-        activity?.background.items.removeAll { $0 == id }
-        training?.review?.background.items.removeAll { $0 == id }
+        activity?.background.removeReference(id)
+        training?.review?.background.removeReference(id)
         if let revisions {
             self.revisions = revisions.map { old in
                 var copy = old
@@ -312,6 +326,12 @@ extension LibrarySnapshot {
             try removeEntry(id, keepEvents: keep)
         case .item(let item):
             var list = items ?? []
+            if item.isTag {
+                let value = item.name.trimmingCharacters(in: .whitespacesAndNewlines)
+                guard !value.isEmpty, !list.contains(where: {
+                    $0.id != item.id && $0.isTag && $0.name.localizedCaseInsensitiveCompare(value) == .orderedSame
+                }) else { throw LocalLibrary.Failure.malformed }
+            }
             list.removeAll { $0.id == item.id }
             list.append(item)
             items = list
@@ -387,7 +407,7 @@ extension LibrarySnapshot {
     mutating func eraseItem(_ id: UUID) {
         items?.removeAll { $0.id == id }
         for index in entries.indices { entries[index].scrubItem(id) }
-        privateDraft?.background.items.removeAll { $0 == id }
-        trainingDraft?.timeline.review?.background.items.removeAll { $0 == id }
+        privateDraft?.background.removeReference(id)
+        trainingDraft?.timeline.review?.background.removeReference(id)
     }
 }

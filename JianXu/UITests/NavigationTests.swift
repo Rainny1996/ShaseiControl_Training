@@ -38,7 +38,8 @@ final class NavigationTests: XCTestCase {
         demo.tap()
         XCTAssertTrue(app.staticTexts["演示资料"].waitForExistence(timeout: 5))
         app.buttons["tab-history"].tap()
-        XCTAssertTrue(app.staticTexts["个人训练"].firstMatch.waitForExistence(timeout: 5))
+        let trainingTitle = app.descendants(matching: .any)["history-title-个人训练"].firstMatch
+        XCTAssertTrue(trainingTitle.waitForExistence(timeout: 10))
         app.buttons["退出演示"].tap()
         settings.tap()
         XCTAssertEqual(configuration.value as? String, expected)
@@ -81,7 +82,7 @@ final class NavigationTests: XCTestCase {
         let save = app.buttons["保存并退出"]
         XCTAssertTrue(save.waitForExistence(timeout: 5))
         save.tap()
-        XCTAssertTrue(app.staticTexts["个人训练"].waitForExistence(timeout: 5))
+        XCTAssertTrue(trainingTitle.waitForExistence(timeout: 10))
         app.buttons["tab-home"].tap()
         app.buttons["open-private"].tap()
         app.buttons["private-solo"].tap()
@@ -93,6 +94,7 @@ final class NavigationTests: XCTestCase {
         if !saveJournal.isHittable { app.swipeUp() }
         XCTAssertTrue(saveJournal.waitForExistence(timeout: 5))
         saveJournal.tap()
-        XCTAssertTrue(app.staticTexts["个人活动"].firstMatch.waitForExistence(timeout: 10))
+        let activityTitle = app.descendants(matching: .any)["history-title-个人活动"].firstMatch
+        XCTAssertTrue(activityTitle.waitForExistence(timeout: 10))
     }
 }

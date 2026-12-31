@@ -23,8 +23,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Verify local library
         run: |
-          xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift App/TrainingTimeline.swift App/AdaptiveReminder.swift App/Journal.swift Checks/LibraryChecks.swift Checks/JournalChecks.swift -o "$RUNNER_TEMP/jianxu-checks"
-          "$RUNNER_TEMP/jianxu-checks"
+          set -euo pipefail
+          verify() {
+            xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift App/TrainingTimeline.swift App/AdaptiveReminder.swift App/Journal.swift Checks/LibraryChecks.swift Checks/JournalChecks.swift -o "$RUNNER_TEMP/jianxu-checks" &&
+              "$RUNNER_TEMP/jianxu-checks"
+          }
+          verify 2>&1 | tee checks.log || {
+            grep -E 'error:|Fatal error' checks.log | head -15 | while IFS= read -r line; do
+              printf '::error::%s\n' "$line"
+            done || true
+            exit 1
+          }
       - name: Generate project
         run: |
           xcodebuild -version
@@ -107,6 +116,7 @@ jobs:
         with:
           name: JianXu-build-log
           path: |
+            JianXu/checks.log
             JianXu/build.log
             JianXu/ui-test.log
           if-no-files-found: ignore

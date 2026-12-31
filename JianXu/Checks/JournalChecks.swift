@@ -18,6 +18,11 @@ extension LibraryChecks {
         live.splits = [day.addingTimeInterval(670)]
         let end = day.addingTimeInterval(720)
         try check(live.elapsed(at: end) == 720, "lock screen deducted")
+        var leftEarly = live
+        leftEarly.splits = []
+        leftEarly.finish(at: day.addingTimeInterval(300))
+        try check(leftEarly.away.first?.end == leftEarly.end && leftEarly.validation == nil,
+                  "corrected end left an invalid away segment")
         live.togglePause(at: day.addingTimeInterval(675))
         live.togglePause(at: day.addingTimeInterval(705))
         live.appendEvent(at: JournalMoment(end), marked: true)
@@ -71,6 +76,17 @@ extension LibraryChecks {
         training.addElapsed(15)
         training.finish(at: day.addingTimeInterval(45), ending: .marked)
         let identity = training.resolvedReview.event?.id
+        var legacy = training
+        legacy.review = nil
+        let oldData = try JSONEncoder().encode(legacy)
+        let readAgain = try JSONDecoder().decode(TrainingTimeline.self, from: oldData)
+        try check(readAgain.resolvedReview.event?.id == legacy.resolvedReview.event?.id &&
+                  readAgain.resolvedReview.event?.id != legacy.id, "unstable legacy mark")
+        legacy.updateEventPrecision(.stage)
+        legacy.moveStart(to: reference)
+        let moved = legacy.resolvedReview.event
+        try check(moved?.moment.instant == nil && moved?.moment == JournalMoment(reference.addingTimeInterval(45), .stage)
+                  && moved?.markedAt == reference.addingTimeInterval(45), "stage precision lost after date change")
         try training.correctBoundary(round: 0, adjustment: true, seconds: 8, estimated: true)
         try check(training.effectiveSeconds == 38 && training.recoveryCount == 0 &&
                   training.endedAt == day.addingTimeInterval(38) && training.resolvedReview.event?.id == identity &&

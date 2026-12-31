@@ -10,6 +10,7 @@ struct TrainingQuestions: View {
 
     private func changeAnswer(_ answer: EventAnswer) {
         var next = training.resolvedReview
+        guard next.answer != answer else { return }
         next.answer = answer
         if answer == .occurred {
             next.reason = ""
@@ -30,6 +31,12 @@ struct TrainingQuestions: View {
                         options: ["已决定", "想继续", "无计划", "说不清"])
             ChoiceField(title: "实际时机", choice: review.timing,
                         options: ["偏早", "符合", "偏晚", "无时间预期", "说不清"])
+            Picker("事件精度", selection: Binding(
+                get: { training.resolvedReview.event?.moment.precision ?? .stage },
+                set: { training.updateEventPrecision($0) }
+            )) {
+                ForEach(JournalMoment.Precision.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+            }
             DisclosureGroup("补充当时感受") {
                 ChoiceField(title: "察觉", choice: review.awareness,
                             options: ["较早", "临近", "事前没有", "记不清"])
@@ -176,7 +183,7 @@ struct JournalEditor: View {
             Button("保存修正") { commit(.save(candidate, editing: true), nil) }
             Button("取消", role: .cancel) {}
         } message: {
-            Text(original.summary + "\n→ " + candidate.summary + "\n按新日期、事件和有效轮次重新计算。原记录保留在修正历史。")
+            Text(original.summary + "\n→ " + candidate.summary + "\n所属周（周一）\(original.week) → \(candidate.week)\n原记录保留在修正历史。")
         }
         .confirmationDialog("丢弃本次活动？", isPresented: $discard, titleVisibility: .visible) {
             if let activity = entry.activity {
@@ -193,7 +200,10 @@ struct JournalEditor: View {
 private extension LibrarySnapshot.Entry {
     var summary: String {
         var text = title + " · " + moment.label + " · \(events.count) 次事件"
-        if let training { text += " · \(training.rounds.count) 轮 · \(Int(training.effectiveSeconds)) 秒" }
+        if let training {
+            text += " · \(training.rounds.count) 轮 · \(Int(training.effectiveSeconds)) 秒"
+            text += comparable ? " · 首轮可比" : " · 首轮单列"
+        }
         if let activity, let end = activity.end, let total = activity.elapsed(at: end) {
             text += " · \(Int(total)) 秒"
         }
@@ -243,7 +253,7 @@ struct JournalHistory: View {
                         Button("删除记录", role: .destructive) { removal = row }
                     } label: {
                         HStack {
-                            Text(row.title)
+                            Text(row.title).accessibilityIdentifier("history-title-" + row.title)
                             Spacer()
                             Text(row.date, style: .date).foregroundStyle(.secondary)
                         }
@@ -273,22 +283,31 @@ private struct JournalDetails: View {
         Text(row.moment.label)
         if let training = row.training {
             Text(training.configuration)
-            Text("有效总时长 " + TrainingScreen.duration(training.effectiveSeconds))
+            Text((training.approximateEnd ? "有效总时长约 " : "有效总时长 ") + TrainingScreen.duration(training.effectiveSeconds))
             Text("第 \(training.rounds.count) 轮 · \(training.lastStage)结束")
+            if let changes = training.changedFromRound {
+                Text("第 \(changes + 1) 轮起条件变化")
+            }
+            if training.totalInterruption > 0 {
+                DisclosureGroup("中断共 " + TrainingScreen.duration(training.totalInterruption)) {
+                    ForEach(training.interruptionLog ?? [], id: \.self) { span in
+                        Text(span.start.formatted() + " → " + span.end.formatted())
+                    }
+                }
+            }
             ForEach(training.rounds.indices, id: \.self) { index in
                 let round = training.rounds[index]
                 DisclosureGroup("第 \(index + 1) 轮 · " + TrainingScreen.duration(round.practice)) {
-                    if let adjustment = round.adjustment { Text("调节 " + TrainingScreen.duration(adjustment)) }
+                    if let adjustment = round.adjustment {
+                        let estimated = training.approximateEnd && index == training.rounds.count - 1
+                        Text((estimated ? "调节约 " : "调节 ") + TrainingScreen.duration(adjustment))
+                    }
                     if let feeling = round.feeling { Text(feeling.rawValue) }
                     if training.review?.recalled.contains(index) == true { Text("事后回忆") }
                     if round.interrupted { Text("中断影响") }
                 }
             }
-            let review = training.resolvedReview
-            let answers = [review.intention, review.timing, review.reason, review.awareness, review.attempt, review.margin]
-            if answers.contains(where: { !$0.isEmpty }) {
-                Text(answers.filter { !$0.isEmpty }.joined(separator: " · "))
-            }
+            ReviewAnswers(review: training.resolvedReview)
             ReminderReport(training: training)
         }
         if let activity = row.activity {
@@ -302,7 +321,14 @@ private struct JournalDetails: View {
                         Text("第 \(i + 1) 轮 · " + TrainingScreen.duration(duration))
                     }
                 }
-                if !activity.away.isEmpty { Text("离屏 \(activity.away.count) 次") }
+                if !activity.away.isEmpty {
+                    DisclosureGroup("离屏 \(activity.away.count) 次") {
+                        ForEach(activity.away.indices, id: \.self) { index in
+                            let span = activity.away[index]
+                            Text(span.start.formatted() + " → " + (span.end?.formatted() ?? "未知"))
+                        }
+                    }
+                }
             } else { Text("事后补记 · 时长未记录") }
         }
         if row.standalone == nil {
@@ -322,8 +348,19 @@ private struct JournalDetails: View {
         if let revisions = row.revisions, !revisions.isEmpty {
             DisclosureGroup("修正历史（\(revisions.count)）") {
                 ForEach(revisions.indices, id: \.self) { index in
-                    Text(revisions[index].summary)
-                    if let date = revisions[index].editedAt { Text(date, style: .date) }
+                    let earlier = revisions[index]
+                    DisclosureGroup(index == 0 ? "原始记录" : "第 \(index) 次修正") {
+                        Text(earlier.summary)
+                        Text("事件 · " + earlier.answer.rawValue)
+                        ForEach(earlier.events) { Text($0.moment.label) }
+                        if let training = earlier.training {
+                            ReviewAnswers(review: training.resolvedReview)
+                            Text(training.configuration)
+                        }
+                        if !earlier.background.tags.isEmpty { Text(earlier.background.tags) }
+                        if !earlier.background.note.isEmpty { Text(earlier.background.note) }
+                        if let date = earlier.editedAt { Text(date.formatted()) }
+                    }
                 }
                 if let date = row.editedAt { Text("最近修正 " + date.formatted()) }
             }
@@ -340,6 +377,19 @@ private struct JournalDetails: View {
     }
 }
 
+private struct ReviewAnswers: View {
+    let review: TrainingReview
+
+    var body: some View {
+        if !review.intention.isEmpty { LabeledContent("意愿", value: review.intention) }
+        if !review.timing.isEmpty { LabeledContent("时机", value: review.timing) }
+        if !review.reason.isEmpty { LabeledContent("原因", value: review.reason) }
+        if !review.awareness.isEmpty { LabeledContent("察觉", value: review.awareness) }
+        if !review.attempt.isEmpty { LabeledContent("尝试", value: review.attempt) }
+        if !review.margin.isEmpty { LabeledContent("余地", value: review.margin) }
+    }
+}
+
 private struct HistoryFilters {
     var search = ""
     var type = ""
@@ -351,6 +401,12 @@ private struct HistoryFilters {
     var from = Date()
     var through = Date()
     var interrupted = false
+    var configuration = ""
+    var posture = ""
+    var external = ""
+    var tag = ""
+    var comparable = false
+    var ending = ""
 
     func matches(_ row: LibrarySnapshot.Entry) -> Bool {
         let calendar = Calendar.current
@@ -359,12 +415,21 @@ private struct HistoryFilters {
         if range == -1 && (row.date < calendar.startOfDay(for: from)
             || calendar.compare(row.date, to: through, toGranularity: .day) == .orderedDescending) { return false }
         if !type.isEmpty && row.title != type { return false }
-        if !mode.isEmpty && (row.activity?.live == false ? "补记" : "实时") != mode { return false }
+        if !mode.isEmpty {
+            let source = row.standalone != nil ? "独立保留" : row.activity?.live == false ? "补记" : "实时"
+            if source != mode { return false }
+        }
         if !outcome.isEmpty && row.answer.rawValue != outcome { return false }
         let info = row.background
         if !lubricant.isEmpty && info.lubricant != lubricant { return false }
         if let item, !info.items.contains(item) { return false }
         if interrupted && row.training?.rounds.contains(where: \.interrupted) != true { return false }
+        if comparable && !row.comparable { return false }
+        if !ending.isEmpty && ending != row.training?.ending?.rawValue { return false }
+        if !configuration.isEmpty && row.training?.configuration != configuration { return false }
+        if !posture.isEmpty && !info.posture.localizedCaseInsensitiveContains(posture) { return false }
+        if !external.isEmpty && !info.external.localizedCaseInsensitiveContains(external) { return false }
+        if !tag.isEmpty && !info.tags.localizedCaseInsensitiveContains(tag) { return false }
         let fields = [row.training?.configuration ?? "", info.tags, info.note, info.external, info.environment, info.posture]
         return search.isEmpty || fields.contains { $0.localizedCaseInsensitiveContains(search) }
     }
@@ -386,7 +451,7 @@ private struct HistoryFilterFields: View {
             DatePicker("至", selection: $filters.through, displayedComponents: .date)
         }
         select("类型", $filters.type, ["个人训练", "个人活动", "双人活动", "独立事件"])
-        select("方式", $filters.mode, ["实时", "补记"])
+        select("方式", $filters.mode, ["实时", "补记", "独立保留"])
         select("事件", $filters.outcome, EventAnswer.allCases.map(\.rawValue))
         select("润滑", $filters.lubricant, ["有", "无"])
         Picker("物品", selection: $filters.item) {
@@ -394,6 +459,12 @@ private struct HistoryFilterFields: View {
             ForEach(items) { Text($0.name).tag(Optional($0.id)) }
         }
         Toggle("仅看中断训练", isOn: $filters.interrupted)
+        Toggle("仅看首轮可比训练", isOn: $filters.comparable)
+        select("训练结束", $filters.ending, [TrainingTimeline.Ending.marked.rawValue, TrainingTimeline.Ending.ordinary.rawValue])
+        TextField("配置全名", text: $filters.configuration)
+        TextField("姿势", text: $filters.posture)
+        TextField("外部内容", text: $filters.external)
+        TextField("标签", text: $filters.tag)
         Button("清空筛选") { filters = HistoryFilters() }
     }
 

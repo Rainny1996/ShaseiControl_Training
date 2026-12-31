@@ -173,7 +173,9 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         self.ending = ending
         endedAt = date
         originalFinish = date
-        review = resolvedReview
+        var details = resolvedReview
+        if details.event != nil { details.event?.id = UUID() }
+        review = details
         interruptedAt = nil
         priorPhase = nil
     }
@@ -188,12 +190,26 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         if let review { return review }
         guard ending == .marked, let end = endedAt else { return TrainingReview() }
         // Read old marks deterministically, without modifying an unlocked snapshot.
-        let event = PersonalEvent(id: id, moment: JournalMoment(end), source: "个人训练",
+        var bytes = id.uuid
+        bytes.15 ^= 1
+        let event = PersonalEvent(id: UUID(uuid: bytes), moment: JournalMoment(end), source: "个人训练",
                                   markedAt: end, round: rounds.count, stage: lastStage)
         return TrainingReview(answer: .occurred, event: event)
     }
 
     var lastStage: String { rounds.last?.adjustment == nil ? "练习" : "调节" }
+
+    var approximateEnd: Bool {
+        resolvedReview.event.map { $0.moment.precision != .exact } ?? false
+    }
+
+    mutating func updateEventPrecision(_ precision: JournalMoment.Precision) {
+        var value = resolvedReview
+        guard var event = value.event, let end = endedAt else { return }
+        event.moment = JournalMoment(end, precision)
+        value.event = event
+        updateReview(value)
+    }
 
     mutating func updateReview(_ value: TrainingReview) {
         guard phase == .finished else { return }
@@ -206,7 +222,8 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         let delta = date.timeIntervalSince(started)
         guard end.addingTimeInterval(delta) <= Date() else { return }
         var value = resolvedReview
-        if var event = value.event, let time = event.moment.instant {
+        if var event = value.event {
+            let time = event.moment.instant ?? end
             event.moment = JournalMoment(time.addingTimeInterval(delta), event.moment.precision)
             event.markedAt = event.markedAt?.addingTimeInterval(delta)
             value.event = event
@@ -263,7 +280,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         event.moment = JournalMoment(min(end, oldEnd), estimated ? .estimate : .exact)
         var details = resolvedReview
         details.event = event
-        details.recalled.removeAll { $0 > index }
+        details.recalled.removeAll { $0 > index || ($0 == index && !adjustment) }
         updateReview(details)
     }
 }

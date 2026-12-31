@@ -83,6 +83,8 @@ struct PrivateTimer: View {
                     Button("确认并返回计时") { update { $0.returnAt(Date()) } }
                     DatePicker("实际结束", selection: $endTime, in: ...Date())
                     Button("按所选时间收尾") { finish(endTime) }
+                        .disabled(endTime < activity.start.calendarDate || endTime < (activity.splits.last ?? .distantPast)
+                                  || endTime < (activity.pauses.last?.end ?? activity.pauses.last?.start ?? .distantPast))
                 }
             } else {
                 Section {
@@ -151,13 +153,14 @@ struct MomentFields: View {
                     moment = JournalMoment(min(Date(), date), next)
                 }
             )) {
-                ForEach(JournalMoment.Precision.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                if moment.precision == .stage { Text("仅阶段").tag(JournalMoment.Precision.stage) }
+                ForEach([JournalMoment.Precision.day, .estimate, .exact], id: \.self) { Text($0.rawValue).tag($0) }
             }
         }
         DatePicker(label, selection: Binding(
             get: { moment.calendarDate },
             set: { moment = JournalMoment($0, moment.precision) }
-        ), in: ...Date(), displayedComponents: moment.precision == .day ? [.date] : [.date, .hourAndMinute])
+        ), in: ...Date(), displayedComponents: moment.instant == nil ? [.date] : [.date, .hourAndMinute])
     }
 }
 
@@ -214,7 +217,7 @@ struct ActivityFields: View {
                 get: { activity.start }, set: { activity.changeStart(to: $0) }
             ), fixedPrecision: activity.live)
             if let end = activity.end {
-                DatePicker("结束", selection: Binding(get: { activity.end ?? end }, set: { activity.end = $0 }), in: ...Date())
+                DatePicker("结束", selection: Binding(get: { activity.end ?? end }, set: { activity.updateFinish($0) }), in: ...Date())
                 LabeledContent("有效时长", value: TrainingScreen.duration(activity.elapsed(at: end) ?? 0))
             }
         }

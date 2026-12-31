@@ -26,6 +26,7 @@ enum EventAnswer: String, Codable, CaseIterable, Sendable {
 struct JournalMoment: Codable, Equatable, Sendable {
     enum Precision: String, Codable, CaseIterable, Sendable {
         case day = "仅日期"
+        case stage = "仅阶段"
         case estimate = "大约时间"
         case exact = "准确时间"
     }
@@ -36,14 +37,16 @@ struct JournalMoment: Codable, Equatable, Sendable {
 
     init(_ date: Date, _ precision: Precision = .exact) {
         day = Calendar.current.dateComponents([.year, .month, .day], from: date)
-        instant = precision == .day ? nil : date
+        instant = precision == .day || precision == .stage ? nil : date
         self.precision = precision
     }
 
     var calendarDate: Date { instant ?? Calendar.current.date(from: day) ?? .distantPast }
     var label: String {
         let date = calendarDate.formatted(date: .numeric, time: .omitted)
-        guard let instant else { return date + " · 具体时间未知" }
+        guard let instant else {
+            return date + (precision == .stage ? " · 仅阶段" : " · 具体时间未知")
+        }
         return date + (precision == .estimate ? " · 约 " : " · ") +
             instant.formatted(date: .omitted, time: .standard)
     }
@@ -151,7 +154,21 @@ struct PrivateActivity: Codable, Equatable, Identifiable, Sendable {
 
     mutating func finish(at date: Date) {
         if paused { togglePause(at: date) }
-        returnAt(date)
+        trimAway(at: date)
+        end = date
+    }
+
+    private mutating func trimAway(at date: Date) {
+        away.removeAll { $0.start >= date }
+        for index in away.indices where (away[index].end ?? .distantFuture) > date {
+            away[index].end = date
+        }
+    }
+
+    mutating func updateFinish(_ date: Date) {
+        guard let old = end else { return }
+        if pauses.last?.end == old { pauses[pauses.count - 1].end = date }
+        trimAway(at: date)
         end = date
     }
 
@@ -190,7 +207,7 @@ struct PrivateActivity: Codable, Equatable, Identifiable, Sendable {
             if let time = event.moment.instant, let origin = start.instant, time < origin {
                 return "事件早于开始时间。"
             }
-            if let end, let time = event.moment.instant, time > end { return "事件晚于结束时间。" }
+            if let end, date > end { return "事件晚于结束时间。" }
         }
         return nil
     }
@@ -224,7 +241,12 @@ extension LibrarySnapshot.Entry {
 
     var moment: JournalMoment { activity?.start ?? standalone?.moment ?? JournalMoment(date) }
     var background: ActivityBackground {
-        activity?.background ?? training?.review?.background ?? ActivityBackground()
+        var info = activity?.background ?? training?.review?.background ?? ActivityBackground()
+        if info.lubricant.isEmpty {
+            if training?.condition == .plain { info.lubricant = "无" }
+            if training?.condition == .lubricant { info.lubricant = "有" }
+        }
+        return info
     }
     var events: [PersonalEvent] {
         if let standalone { return [standalone] }
@@ -234,6 +256,18 @@ extension LibrarySnapshot.Entry {
     }
     var answer: EventAnswer {
         activity?.answer ?? training?.resolvedReview.answer ?? (standalone == nil ? .unknown : .occurred)
+    }
+
+    var comparable: Bool {
+        guard let training, training.condition?.comparable == true,
+              let first = training.rounds.first else { return false }
+        return first.adjustment != nil && !first.interrupted && training.changedFromRound != 0
+    }
+
+    var week: String {
+        var calendar = Calendar.current
+        calendar.firstWeekday = 2
+        return calendar.dateInterval(of: .weekOfYear, for: date)?.start.formatted(date: .numeric, time: .omitted) ?? "未知"
     }
 
     mutating func scrubItem(_ id: UUID) {
@@ -299,6 +333,9 @@ extension LibrarySnapshot {
         let moment = latest.moment
         let uncertain = earlier.contains {
             $0.moment.precision != .exact && Calendar.current.isDate($0.moment.calendarDate, inSameDayAs: moment.calendarDate)
+        } || sessions.contains {
+            $0.answer == .unknown && $0.moment.precision != .exact &&
+                Calendar.current.isDate($0.date, inSameDayAs: moment.calendarDate)
         }
         let label: String
         if uncertain || moment.precision != .exact {
@@ -326,6 +363,7 @@ extension LibrarySnapshot {
                 return
             }
             var original = entries[index]
+            guard original.editedAt == entry.editedAt else { throw LocalLibrary.Failure.staleSession }
             var next = entry
             let previous = original.revisions ?? []
             original.revisions = nil

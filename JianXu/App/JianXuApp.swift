@@ -98,7 +98,9 @@ import AVFoundation
                 if unlocked, activeTraining, phase == .active, coach.uptime - lastCheckpoint >= 5 {
                     checkpointTraining()
                 }
-                let timingPrivate = snapshot?.privateDraft.map { $0.running && !$0.paused } ?? false
+                let timingPrivate: Bool
+                if case .live(let activity, false) = journal { timingPrivate = activity.running && !activity.paused }
+                else { timingPrivate = false }
                 if unlocked, !activeTraining, !timingPrivate,
                    lastInteraction.duration(to: ContinuousClock().now) >= .seconds(60) { lock() }
             }

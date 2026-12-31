@@ -304,7 +304,7 @@ import SwiftUI
             Text("第一轮有效练习时长").foregroundStyle(.secondary)
             Text(Self.duration(current.rounds.first?.practice ?? 0)).font(.title.monospacedDigit())
             Text("共 \(current.rounds.count) 轮 · 恢复 \(current.recoveryCount) 次")
-            Text("有效总时长 " + Self.duration(current.effectiveSeconds))
+            Text((current.approximateEnd ? "有效总时长约 " : "有效总时长 ") + Self.duration(current.effectiveSeconds))
             Text("结束于第 \(current.rounds.count) 轮 · \(current.lastStage) · " + current.resolvedReview.answer.rawValue)
             if let event = current.resolvedReview.event { Text(event.moment.label).font(.footnote) }
             DisclosureGroup("时长明细") {
@@ -312,6 +312,11 @@ import SwiftUI
                 let adjustment = current.rounds.compactMap(\.adjustment)
                 LabeledContent("累计练习", value: Self.duration(practice.reduce(0, +)))
                 LabeledContent("累计调节", value: Self.duration(adjustment.reduce(0, +)))
+                let resumed = current.rounds.dropLast().filter { !$0.interrupted }.compactMap(\.adjustment).sorted()
+                if !resumed.isEmpty {
+                    let typical = (resumed[(resumed.count - 1) / 2] + resumed[resumed.count / 2]) / 2
+                    LabeledContent("恢复时长中位数", value: Self.duration(typical))
+                }
                 LabeledContent("中断", value: Self.duration(current.totalInterruption))
                 LabeledContent("最长练习", value: Self.duration(practice.max() ?? 0))
                 LabeledContent("最短练习", value: Self.duration(practice.min() ?? 0))

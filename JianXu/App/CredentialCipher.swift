@@ -26,8 +26,9 @@ enum CredentialCipher {
         return try JSONEncoder().encode(Envelope(version: 1, salt: salt, ciphertext: ciphertext))
     }
 
-    static func open<T: Decodable>(_ type: T.Type, data: Data, password: String) throws -> T {
-        guard data.count <= 1_048_576 else { throw Failure.invalid }
+    static func open<T: Decodable>(_ type: T.Type, data: Data, password: String,
+                                    maximumSize: Int = 1_048_576) throws -> T {
+        guard data.count <= maximumSize else { throw Failure.invalid }
         let envelope = try JSONDecoder().decode(Envelope.self, from: data)
         guard envelope.version == 1, envelope.salt.count == 16 else { throw Failure.invalid }
         let key = try derive(password, salt: envelope.salt)

@@ -58,6 +58,102 @@ struct LibrarySnapshot: Codable, Equatable, Sendable {
 }
 
 actor LocalLibrary {
+    struct Backup: Codable, Sendable {
+        let format: String
+        let version: Int
+        let library: LibrarySnapshot
+    }
+
+    private static let backupLimit = 64 * 1024 * 1024
+
+    func makeBackup(session: Session, applicationPassword: String, backupPassword: String) throws -> Data {
+        let verified = try unlock(password: applicationPassword)
+        guard verified.key == session.key, Self.validPassword(backupPassword),
+              backupPassword.utf8.count >= 12, backupPassword != applicationPassword else {
+            throw Failure.invalidPassword
+        }
+        var snapshot = verified.snapshot
+        snapshot.trainingDraft = nil
+        snapshot.privateDraft = nil
+        let data = try CredentialCipher.seal(
+            Backup(format: "com.jianxu.backup", version: 1, library: snapshot), password: backupPassword)
+        guard data.count <= Self.backupLimit else { throw Failure.malformed }
+        return data
+    }
+
+    func inspectBackup(_ data: Data, password: String) throws -> Backup {
+        let backup = try CredentialCipher.open(Backup.self, data: data, password: password,
+                                               maximumSize: Self.backupLimit)
+        let snapshot = backup.library
+        let events = snapshot.entries.flatMap(\.events)
+        guard backup.format == "com.jianxu.backup", backup.version == 1,
+              snapshot.trainingDraft == nil, snapshot.privateDraft == nil,
+              Set(snapshot.entries.map(\.id)).count == snapshot.entries.count,
+              Set(events.map(\.id)).count == events.count,
+              snapshot.entries.allSatisfy({ $0.activity?.validation == nil }) else {
+            throw Failure.malformed
+        }
+        return backup
+    }
+
+    struct RestorePreview: Sendable {
+        let selected: [LibrarySnapshot.Entry]
+        let identical: Int
+        let conflicts: Int
+        let items: [JournalItem]
+    }
+
+    func previewRestore(_ backup: Backup, into snapshot: LibrarySnapshot) -> RestorePreview {
+        let local = Dictionary(snapshot.entries.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let localItems = Dictionary((snapshot.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let backupItems = Dictionary((backup.library.items ?? []).map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        let eventIDs = Set(snapshot.entries.flatMap(\.events).map(\.id))
+        var identical = 0
+        var conflicts = 0
+        var needed = Set<UUID>()
+        var selected: [LibrarySnapshot.Entry] = []
+        for entry in backup.library.entries {
+            if local[entry.id] == entry {
+                identical += 1
+                continue
+            }
+            let backgrounds = ([entry] + (entry.revisions ?? [])).map(\.background)
+            let references = backgrounds.flatMap { $0.items + ($0.tagIDs ?? []) }
+            guard local[entry.id] == nil, !entry.events.contains(where: { eventIDs.contains($0.id) }),
+                  references.allSatisfy({ id in
+                      guard let item = backupItems[id] else { return false }
+                      return localItems[id].map { $0 == item } ?? true
+                  }) else {
+                conflicts += 1
+                continue
+            }
+            needed.formUnion(references)
+            selected.append(entry)
+        }
+        return RestorePreview(selected: selected, identical: identical, conflicts: conflicts,
+                              items: needed.compactMap { localItems[$0] == nil ? backupItems[$0] : nil })
+    }
+
+    func restore(_ backup: Backup, selected ids: Set<UUID>, session: Session,
+                 applicationPassword: String) throws -> Session {
+        let verified = try unlock(password: applicationPassword)
+        guard verified.key == session.key, verified.snapshot == session.snapshot,
+              verified.snapshot.privateDraft == nil, verified.snapshot.trainingDraft == nil else {
+            throw Failure.staleSession
+        }
+        var updated = verified.snapshot
+        let preview = previewRestore(backup, into: updated)
+        guard ids.isSubset(of: Set(preview.selected.map(\.id))) else { throw Failure.staleSession }
+        let selected = preview.selected.filter { ids.contains($0.id) }
+        let dependencies = Set(selected.flatMap { entry in
+            ([entry] + (entry.revisions ?? [])).flatMap { $0.background.items + ($0.background.tagIDs ?? []) }
+        })
+        for entry in selected { try updated.storeEntry(entry) }
+        let newItems = preview.items.filter { dependencies.contains($0.id) }
+        if !newItems.isEmpty { updated.items = (updated.items ?? []) + newItems }
+        return try save(updated, from: verified)
+    }
+
     struct Session: Sendable {
         let key: Data
         let snapshot: LibrarySnapshot

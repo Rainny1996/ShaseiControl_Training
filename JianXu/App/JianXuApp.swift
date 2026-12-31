@@ -304,6 +304,14 @@ import AVFoundation
                                 switchDemo(demo == nil)
                             }.disabled(busy)
                             .accessibilityIdentifier("toggle-demo")
+                            if demo == nil, let session {
+                                let unlockedRevision = revision
+                                NavigationLink("加密备份与恢复") {
+                                    BackupView(library: library, session: session) { updated in
+                                        if revision == unlockedRevision { self.session = updated }
+                                    }
+                                }
+                            }
                             Button("立即锁定") { lock() }
                         }
                     }

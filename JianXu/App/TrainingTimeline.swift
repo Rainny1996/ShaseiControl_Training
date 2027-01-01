@@ -35,6 +35,7 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
     private(set) var started: Date
     let timeZone: String
     var configuration: String
+    var health: HealthContext?
     var customConfigurationLabel: Bool?
     let condition: PracticeCondition?
     let reminderPlan: ReminderPlan?
@@ -321,6 +322,13 @@ struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {
         details.recalled.removeAll { $0 > index || ($0 == index && !adjustment) }
         updateReview(details)
     }
+}
+
+struct HealthContext: Codable, Equatable, Sendable {
+    var captured: Date?
+    var values: [String: String] = [:]
+    var manual: Set<String> = []
+    static let fields = ["24 小时运动（分）", "7 天运动（分）", "上次运动类型", "上次运动（分）", "距运动结束（小时）", "24 小时步数", "24 小时活动能量（千卡）", "最近一夜睡眠（小时）", "7 夜平均睡眠（小时）", "有效夜数", "睡眠质量", "饮酒", "相关药物"]
 }
 
 struct TrainingCheckpoint: Codable, Equatable, Sendable {

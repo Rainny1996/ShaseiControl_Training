@@ -22,12 +22,13 @@ import Foundation
     }
 
     func start(configuration: String, condition: PracticeCondition, history: [TrainingTimeline],
-               preferences: TrainingPreferences) {
+               preferences: TrainingPreferences, health: HealthContext? = nil) {
         guard timeline == nil else { return }
         reset()
         let now = Date()
         let plan = ReminderPlan(history: history, before: now, condition: condition, preferences: preferences)
         timeline = TrainingTimeline(date: now, configuration: configuration, condition: condition, reminderPlan: plan)
+        timeline?.health = health
         stageStart = uptime
     }
 

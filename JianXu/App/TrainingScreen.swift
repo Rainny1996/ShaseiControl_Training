@@ -17,6 +17,7 @@ import SwiftUI
     let conclude: (Bool) -> Void
     @State private var showDiscard = false
     @State private var condition: PracticeCondition = .unknown
+    @State private var health = HealthContext()
     @State private var previousSeconds: TimeInterval = 0
     @State private var reminder = 0
 
@@ -142,9 +143,10 @@ import SwiftUI
             }
             primary("开始第一轮") {
                 coach.start(configuration: configuration, condition: condition,
-                            history: history, preferences: preferences)
+                            history: history, preferences: preferences, health: health.values.isEmpty ? nil : health)
                 announceAndCheckpoint("开始。")
             }
+            HealthFields(snapshot: $health, demo: demo)
             DisclosureGroup("两种结束方式有什么区别？") {
                 Text("发生射精且想记录时，点「标记并结束」。只想结束训练，点「结束训练」，事件状态留空。两种方式都会进入复盘。")
                     .padding(.top, 8)

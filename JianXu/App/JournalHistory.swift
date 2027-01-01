@@ -384,6 +384,16 @@ private struct JournalDetails: View {
                 }
             }
             ReviewAnswers(review: training.resolvedReview)
+            if let health = training.health {
+                DisclosureGroup("健康背景") {
+                    if let date = health.captured { Text(date.formatted()) }
+                    ForEach(HealthContext.fields, id: \.self) { key in
+                        if let value = health.values[key] {
+                            LabeledContent(key, value: value + (health.manual.contains(key) ? " · 手填" : " · 健康"))
+                        }
+                    }
+                }
+            }
             ReminderReport(training: training)
         }
         if let activity = row.activity {

@@ -11,13 +11,15 @@ targets:
       path: Generated/Info.plist
       properties:
         CFBundleDisplayName: 间序
+        NSHealthShareUsageDescription: 经你允许，读取运动、睡眠、步数和活动能量，作为本次训练的背景。
         UILaunchScreen: {}
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.jianxu.app
         TARGETED_DEVICE_FAMILY: "1"
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.3"
+        MARKETING_VERSION: "0.6"
+        CODE_SIGN_ENTITLEMENTS: Health.entitlements
         CURRENT_PROJECT_VERSION: "1"
   JianXuUITests:
     type: bundle.ui-testing

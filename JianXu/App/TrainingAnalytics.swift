@@ -41,4 +41,52 @@ struct TrainingAnalytics {
     static func values(_ sessions: [TrainingTimeline], round: Int) -> [Double] {
         sessions.compactMap { exclusion($0, round: round) == nil ? $0.rounds[round].practice : nil }
     }
+
+    struct AdjustmentPair: Identifiable {
+        let session: TrainingTimeline
+        let round: Int
+        let adjustment: Double
+        let practice: Double
+        let outcome: String
+        var id: String { session.id.uuidString + "-" + String(round) }
+    }
+
+    var adjustmentPairs: [AdjustmentPair] {
+        baselineSessions.flatMap { session in
+            session.rounds.indices.dropLast().compactMap { index -> AdjustmentPair? in
+                let next = index + 1
+                guard Self.exclusion(session, round: index) == nil,
+                      Self.continuous(session, index: next),
+                      let pause = session.rounds[index].adjustment, pause.isFinite, pause >= 0 else { return nil }
+                return AdjustmentPair(session: session, round: index + 1, adjustment: pause,
+                                      practice: session.rounds[next].practice, outcome: Self.outcome(session, index: next))
+            }
+        }
+    }
+
+    private static func continuous(_ session: TrainingTimeline, index: Int) -> Bool {
+        guard session.condition?.comparable == true, session.rounds.indices.contains(index) else { return false }
+        let round = session.rounds[index]
+        return !round.interrupted && (session.changedFromRound ?? Int.max) > index &&
+            round.practice.isFinite && round.practice > 0 &&
+            !(session.approximateEnd && index == session.rounds.count - 1 && round.adjustment == nil)
+    }
+
+    private static func outcome(_ session: TrainingTimeline, index: Int) -> String {
+        if session.rounds[index].adjustment != nil { return "主动停下" }
+        if session.resolvedReview.event?.round == index + 1 { return "事件结束" }
+        return "普通结束"
+    }
+
+    static func previousMatch(for current: TrainingTimeline, in history: [TrainingTimeline]) -> TrainingTimeline? {
+        guard continuous(current, index: 0) else { return nil }
+        let ending = outcome(current, index: 0)
+        return history.filter {
+            $0.started < current.started && $0.phase == .finished && $0.condition == current.condition &&
+            continuous($0, index: 0) && outcome($0, index: 0) == ending
+        }.max {
+            if $0.started != $1.started { return $0.started < $1.started }
+            return $0.id.uuidString > $1.id.uuidString
+        }
+    }
 }

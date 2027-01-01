@@ -214,6 +214,22 @@ import Foundation
         try check(windows.recent.count == 5 && recent.count == 3 && previous.count == 5 &&
                   TrainingAnalytics.median(recent) == 210 && TrainingAnalytics.median(previous) == 180,
                   "analytics filled an excluded position or miscomputed a median")
+        let history = entries.compactMap(\.training)
+        if let newest = history.last {
+            try check(TrainingAnalytics.previousMatch(for: newest, in: history)?.id == history[6].id,
+                      "previous comparison used an interrupted session or different ending")
+        }
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        var paired = TrainingTimeline(date: start, configuration: "Test", condition: .plain)
+        paired.addElapsed(20)
+        paired.switchPhase()
+        paired.addElapsed(10)
+        paired.switchPhase()
+        paired.addElapsed(30)
+        paired.finish(at: start.addingTimeInterval(60), ending: .ordinary)
+        let pairs = TrainingAnalytics(entries: [.init(training: paired)]).adjustmentPairs
+        try check(pairs.count == 1 && pairs.first?.adjustment == 10 && pairs.first?.practice == 30,
+                  "adjacent stages did not produce one pair")
     }
 
     private static func verifyBackup(store: LocalLibrary, password: String) async throws {

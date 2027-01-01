@@ -54,8 +54,59 @@ struct AnalyticsView: View {
                     }
                 }
             }
+            adjustmentSection(analysis.adjustmentPairs)
+            eventSection(analysis.sessions)
         }
         .navigationTitle("分析")
+    }
+
+    private func adjustmentSection(_ pairs: [TrainingAnalytics.AdjustmentPair]) -> some View {
+        Section("调节与下一轮 · \(pairs.count) 对") {
+            if pairs.isEmpty { Text("暂无连续、同条件的配对") }
+            else {
+                Chart(pairs) { pair in
+                    PointMark(x: .value("调节秒数", pair.adjustment), y: .value("下一轮练习秒数", pair.practice))
+                        .foregroundStyle(by: .value("结局", pair.outcome))
+                        .symbol(by: .value("结局", pair.outcome))
+                }
+                .chartXAxisLabel("调节（秒）").chartYAxisLabel("下一轮练习（秒）")
+                .frame(height: 190)
+                DisclosureGroup("配对明细") {
+                    ForEach(pairs) { pair in
+                        Text("\(pair.session.started.formatted(date: .numeric, time: .omitted)) · 第 \(pair.round) 轮 → 第 \(pair.round + 1) 轮 · \(TrainingScreen.duration(pair.adjustment)) → \(TrainingScreen.duration(pair.practice)) · \(pair.outcome)")
+                    }
+                }
+            }
+        }
+    }
+
+    private func eventSection(_ sessions: [TrainingTimeline]) -> some View {
+        let reviews = sessions.map(\.resolvedReview).filter { $0.event != nil }
+        return Section("正式训练事件 · \(reviews.count) 次") {
+            if reviews.isEmpty { Text("暂无正式训练事件") }
+            else {
+                distribution("阶段", reviews.map { $0.event?.stage ?? "" })
+                distribution("意愿与时机", reviews.map {
+                    ($0.intention.isEmpty ? "未填意愿" : $0.intention) + " · " + ($0.timing.isEmpty ? "未填时机" : $0.timing)
+                })
+                distribution("觉察", reviews.map(\.awareness))
+                distribution("尝试", reviews.map(\.attempt))
+                distribution("控制余地", reviews.map(\.margin))
+                distribution("轮次", reviews.map { review in
+                    review.event?.round.map { "第 \($0) 轮" } ?? "未知轮次"
+                })
+            }
+        }
+    }
+
+    private func distribution(_ title: String, _ values: [String]) -> some View {
+        let counts = Dictionary(grouping: values) { $0.isEmpty ? "未填" : $0 }.mapValues(\.count)
+        return DisclosureGroup(title) {
+            ForEach(counts.keys.sorted(), id: \.self) { key in
+                let count = counts[key, default: 0]
+                LabeledContent(key, value: "\(count)/\(values.count)")
+            }
+        }
     }
 
     private func comparison(recent: [TrainingTimeline], previous: [TrainingTimeline]) -> some View {

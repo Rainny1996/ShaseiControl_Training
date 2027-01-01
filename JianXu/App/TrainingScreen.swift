@@ -308,6 +308,17 @@ import SwiftUI
             if current.estimatedPractice > 0 { Text("含中断期间补记练习约 \(current.estimatedPractice) 秒") }
             Text("结束于第 \(current.rounds.count) 轮 · \(current.lastStage) · " + current.resolvedReview.answer.rawValue)
             if let event = current.resolvedReview.event { Text(event.moment.label).font(.footnote) }
+            DisclosureGroup("上次可比训练") {
+                if let prior = TrainingAnalytics.previousMatch(for: current, in: history),
+                   let first = current.rounds.first, let previous = prior.rounds.first {
+                    Text(prior.started.formatted(date: .abbreviated, time: .omitted))
+                    Text("本次 \(Self.duration(first.practice)) · \(first.feeling?.rawValue ?? "未填")")
+                    Text("上次 \(Self.duration(previous.practice)) · \(previous.feeling?.rawValue ?? "未填")")
+                    Text("相差 \((first.practice - previous.practice).formatted(.number.precision(.fractionLength(0...1)))) 秒")
+                } else {
+                    Text("暂无同润滑条件、同首轮结束方式且计时连续可信的更早记录。")
+                }
+            }
             DisclosureGroup("时长明细") {
                 let practice = current.rounds.map(\.practice)
                 let adjustment = current.rounds.compactMap(\.adjustment)

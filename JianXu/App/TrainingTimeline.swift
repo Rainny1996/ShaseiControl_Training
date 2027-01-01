@@ -6,6 +6,7 @@ struct TrainingPreferences: Codable, Equatable, Sendable {
     var voiceID = ""
     var adaptive: Bool?
     var confirmationsOnly: Bool?
+    var weeklyPlan: WeeklyPlan? = nil
 }
 
 struct TrainingTimeline: Codable, Equatable, Sendable, Identifiable {

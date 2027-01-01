@@ -1,5 +1,15 @@
 import SwiftUI
 import Charts
+import UniformTypeIdentifiers
+
+private struct ExportDocument: FileDocument {
+    static let readableContentTypes: [UTType] = [.commaSeparatedText, .pdf]
+    let data: Data
+    let type: UTType
+    init(data: Data, type: UTType) { self.data = data; self.type = type }
+    init(configuration: ReadConfiguration) throws { data = configuration.file.regularFileContents ?? Data(); type = .data }
+    func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper { FileWrapper(regularFileWithContents: data) }
+}
 
 struct AnalyticsView: View {
     let entries: [LibrarySnapshot.Entry]
@@ -7,6 +17,8 @@ struct AnalyticsView: View {
     @State private var windowSize = 5
     @State private var round = 0
     @State private var reportPeriod: TrainingAnalytics.ReportPeriod = .week
+    @State private var exportDocument: ExportDocument?
+    @State private var exporting = false
 
     var body: some View {
         let analysis = TrainingAnalytics(entries: entries, condition: condition)
@@ -19,6 +31,7 @@ struct AnalyticsView: View {
                 LabeledContent("全部事件", value: "\(entries.flatMap(\.events).count) 次")
             }
             periodReport(TrainingAnalytics.report(entries: entries, period: reportPeriod))
+            exportSection
             privateActivitySection
             timelineSection
             Section("第一轮主动停下前的练习") {
@@ -62,6 +75,26 @@ struct AnalyticsView: View {
             eventSection(analysis.sessions)
         }
         .navigationTitle("分析")
+        .fileExporter(isPresented: $exporting, document: exportDocument,
+                      contentType: exportDocument?.type ?? .data,
+                      defaultFilename: exportDocument?.type == .pdf ? "JianXu-report.pdf" : "JianXu-report.csv") { _ in
+            exportDocument = nil
+        }
+    }
+
+    private var exportSection: some View {
+        Section("脱敏导出") {
+            Text("仅导出日期、记录类型、时长和事件数量，不包含备注、配置名或健康数据。")
+                .font(.footnote).foregroundStyle(.secondary)
+            Button("导出 CSV") {
+                exportDocument = ExportDocument(data: TrainingExport.csv(entries: entries), type: .commaSeparatedText)
+                exporting = true
+            }
+            Button("导出 PDF") {
+                exportDocument = ExportDocument(data: TrainingExport.pdf(entries: entries), type: .pdf)
+                exporting = true
+            }
+        }
     }
 
     private func periodReport(_ report: TrainingAnalytics.PeriodReport) -> some View {

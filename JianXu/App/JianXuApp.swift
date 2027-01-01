@@ -142,6 +142,26 @@ import AVFoundation
         .accessibilityHidden(true)
     }
 
+    private var weeklyPlanEditor: some View {
+        let sessions = Binding<Int>(get: { preferences.weeklyPlan?.sessions ?? 3 }, set: { value in
+            var plan = preferences.weeklyPlan ?? WeeklyPlan(); plan.sessions = value; preferences.weeklyPlan = plan
+        })
+        let minutes = Binding<Int>(get: { preferences.weeklyPlan?.minutes ?? 15 }, set: { value in
+            var plan = preferences.weeklyPlan ?? WeeklyPlan(); plan.minutes = value; preferences.weeklyPlan = plan
+        })
+        return VStack(alignment: .leading) {
+            Toggle("启用每周计划", isOn: Binding(get: { preferences.weeklyPlan != nil }, set: {
+                preferences.weeklyPlan = $0 ? (preferences.weeklyPlan ?? WeeklyPlan()) : nil
+            }))
+            if preferences.weeklyPlan != nil {
+                Stepper("每周目标：\(sessions.wrappedValue) 场", value: sessions, in: 1...7)
+                Stepper("每场建议：\(minutes.wrappedValue) 分钟", value: minutes, in: 5...60, step: 5)
+                Text("计划只作为离线提醒和自我复盘参考，不会自动记录或推断完成情况。")
+                    .font(.footnote).foregroundStyle(.secondary)
+            }
+        }
+    }
+
     private var lockScreen: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
@@ -294,6 +314,7 @@ import AVFoundation
                                     }
                                 }
                                 ReminderSettings(preferences: $preferences)
+                                weeklyPlanEditor
                                 Picker("普通话音色", selection: $preferences.voiceID) {
                                     Text("自动选择").tag("")
                                     ForEach(TrainingVoice.availableVoices, id: \.identifier) { option in
@@ -310,6 +331,17 @@ import AVFoundation
                         }
                         .disabled(busy)
                         .onChange(of: preferences) { _, _ in message = "点击保存配置后生效。" }
+                        Section("离线训练知识") {
+                            ForEach(TrainingKnowledge.resources) { resource in
+                                DisclosureGroup(resource.title) {
+                                    Text(resource.summary)
+                                    Text("来源：\(resource.source)").font(.footnote).foregroundStyle(.secondary)
+                                    Text(resource.url).font(.caption).textSelection(.enabled)
+                                }
+                            }
+                            Text("内容在应用内离线提供；来源链接用于重新核验，不代表医疗建议。")
+                                .font(.footnote).foregroundStyle(.secondary)
+                        }
                         Section("资料与隐私") {
                             Button(demo == nil ? "进入演示" : "退出演示") {
                                 switchDemo(demo == nil)

@@ -49,6 +49,71 @@ struct TrainingAnalytics {
         sessions.compactMap { exclusion($0, round: round) == nil ? $0.rounds[round].practice : nil }
     }
 
+    enum ReportPeriod: String, CaseIterable, Identifiable {
+        case week = "本周"
+        case month = "本月"
+
+        var id: Self { self }
+    }
+
+    struct PeriodReport {
+        let period: ReportPeriod
+        let start: Date
+        let end: Date
+        let trainingCount: Int
+        let privateActivityCount: Int
+        let eventCount: Int
+        let trainingMedian: Double?
+        let privateByKind: [ActivityKind: Int]
+        let privateEvents: Int
+
+        var allCount: Int { trainingCount + privateActivityCount }
+    }
+
+    static func report(entries: [LibrarySnapshot.Entry], period: ReportPeriod,
+                       now: Date = Date(), calendar: Calendar = .current) -> PeriodReport {
+        let start: Date
+        let end: Date
+        switch period {
+        case .week:
+            start = calendar.dateInterval(of: .weekOfYear, for: now)?.start ?? now
+            end = calendar.date(byAdding: .day, value: 7, to: start) ?? now
+        case .month:
+            start = calendar.dateInterval(of: .month, for: now)?.start ?? now
+            end = calendar.date(byAdding: .month, value: 1, to: start) ?? now
+        }
+        let rows = entries.filter { $0.date >= start && $0.date < end }
+        let trainings = rows.compactMap(\.training)
+        let privateRows = rows.compactMap(\.activity)
+        let valid = trainings.flatMap { session in
+            session.rounds.indices.compactMap { exclusion(session, round: $0) == nil ? session.rounds[$0].practice : nil }
+        }
+        return PeriodReport(
+            period: period, start: start, end: end,
+            trainingCount: trainings.count,
+            privateActivityCount: privateRows.count,
+            eventCount: rows.flatMap(\.events).count,
+            trainingMedian: median(valid),
+            privateByKind: Dictionary(grouping: privateRows, by: \.kind).mapValues(\.count),
+            privateEvents: privateRows.flatMap(\.events).count
+        )
+    }
+
+    static func timeline(entries: [LibrarySnapshot.Entry], period: ReportPeriod? = nil,
+                         now: Date = Date(), calendar: Calendar = .current) -> [LibrarySnapshot.Entry] {
+        let filtered: [LibrarySnapshot.Entry]
+        if let period {
+            let report = self.report(entries: entries, period: period, now: now, calendar: calendar)
+            filtered = entries.filter { $0.date >= report.start && $0.date < report.end }
+        } else {
+            filtered = entries
+        }
+        return filtered.sorted {
+            if $0.date != $1.date { return $0.date > $1.date }
+            return $0.id.uuidString < $1.id.uuidString
+        }
+    }
+
     struct AdjustmentPair: Identifiable {
         let session: TrainingTimeline
         let round: Int

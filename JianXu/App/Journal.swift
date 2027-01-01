@@ -10,7 +10,7 @@ enum JournalChange: Sendable {
     case erase(UUID)
 }
 
-enum ActivityKind: String, Codable, CaseIterable, Sendable {
+enum ActivityKind: String, Codable, CaseIterable, Hashable, Sendable {
     case solo = "个人活动"
     case partner = "双人活动"
 }

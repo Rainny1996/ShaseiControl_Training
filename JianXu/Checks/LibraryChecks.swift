@@ -220,6 +220,15 @@ import Foundation
         try check(TrainingAnalytics.percentageChange(from: 0, to: 210) == nil &&
                   TrainingAnalytics.percentageChange(from: .infinity, to: 210) == nil,
                   "analytics exposed a percentage for an invalid zero or non-finite baseline")
+        let reportDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var privateRow = PrivateActivity(kind: .solo, live: false, at: reportDate)
+        privateRow.appendEvent(at: JournalMoment(reportDate))
+        let reportEntries = entries + [LibrarySnapshot.Entry(activity: privateRow)]
+        let report = TrainingAnalytics.report(entries: reportEntries, period: .week, now: reportDate)
+        try check(report.privateActivityCount == 1 && report.privateByKind[.solo] == 1 &&
+                  report.privateEvents == 1 && report.eventCount >= 1 &&
+                  TrainingAnalytics.timeline(entries: reportEntries, period: .week, now: reportDate).first?.activity?.id == privateRow.id,
+                  "period report mixed private activity or lost timeline ordering")
         let history = entries.compactMap(\.training)
         if let newest = history.last {
             try check(TrainingAnalytics.previousMatch(for: newest, in: history)?.id == history[6].id,

@@ -6,6 +6,7 @@ struct AnalyticsView: View {
     @State private var condition: PracticeCondition?
     @State private var windowSize = 5
     @State private var round = 0
+    @State private var reportPeriod: TrainingAnalytics.ReportPeriod = .week
 
     var body: some View {
         let analysis = TrainingAnalytics(entries: entries, condition: condition)
@@ -17,6 +18,9 @@ struct AnalyticsView: View {
                 LabeledContent("私人活动", value: "\(entries.filter { $0.activity != nil }.count) 场")
                 LabeledContent("全部事件", value: "\(entries.flatMap(\.events).count) 次")
             }
+            periodReport(TrainingAnalytics.report(entries: entries, period: reportPeriod))
+            privateActivitySection
+            timelineSection
             Section("第一轮主动停下前的练习") {
                 Picker("基准条件", selection: $condition) {
                     Text("自动选择").tag(PracticeCondition?.none)
@@ -58,6 +62,50 @@ struct AnalyticsView: View {
             eventSection(analysis.sessions)
         }
         .navigationTitle("分析")
+    }
+
+    private func periodReport(_ report: TrainingAnalytics.PeriodReport) -> some View {
+        Section("\(report.period.rawValue)报告") {
+            Picker("报告范围", selection: $reportPeriod) {
+                ForEach(TrainingAnalytics.ReportPeriod.allCases) { Text($0.rawValue).tag($0) }
+            }.pickerStyle(.segmented)
+            LabeledContent("记录", value: "\(report.allCount) 条")
+            LabeledContent("训练", value: "\(report.trainingCount) 场")
+            LabeledContent("私人活动", value: "\(report.privateActivityCount) 场")
+            LabeledContent("事件", value: "\(report.eventCount) 次")
+            if let median = report.trainingMedian {
+                LabeledContent("有效训练中位数", value: TrainingScreen.duration(median))
+            } else {
+                Text("当前范围暂无有效训练样本").foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private var privateActivitySection: some View {
+        let report = TrainingAnalytics.report(entries: entries, period: reportPeriod)
+        return Section("私人活动分析 · \(report.privateActivityCount) 场") {
+            if report.privateActivityCount == 0 {
+                Text("当前范围暂无私人活动记录").foregroundStyle(.secondary)
+            } else {
+                ForEach(ActivityKind.allCases, id: \.self) { kind in
+                    LabeledContent(kind.rawValue, value: "\(report.privateByKind[kind, default: 0]) 场")
+                }
+                LabeledContent("私人事件", value: "\(report.privateEvents) 次")
+            }
+        }
+    }
+
+    private var timelineSection: some View {
+        let rows = TrainingAnalytics.timeline(entries: entries, period: reportPeriod)
+        return Section("综合时间线 · \(reportPeriod.rawValue)") {
+            if rows.isEmpty {
+                Text("当前范围暂无记录").foregroundStyle(.secondary)
+            } else {
+                ForEach(rows) { row in
+                    LabeledContent(row.title, value: row.date.formatted(date: .numeric, time: .shortened))
+                }
+            }
+        }
     }
 
     private func adjustmentSection(_ pairs: [TrainingAnalytics.AdjustmentPair]) -> some View {

@@ -66,6 +66,46 @@ actor LocalLibrary {
 
     private static let backupLimit = 64 * 1024 * 1024
 
+    func writeAutomaticBackup(session: Session, applicationPassword: String, backupPassword: String,
+                              folder: URL, date: Date = Date()) throws {
+        let data = try makeBackup(session: session, applicationPassword: applicationPassword,
+                                  backupPassword: backupPassword)
+        let calendar = Calendar(identifier: .gregorian)
+        let day = calendar.dateComponents([.year, .month, .day], from: date)
+        guard let year = day.year, let month = day.month, let date = day.day else { throw Failure.malformed }
+        let name = String(format: "auto-%04d-%02d-%02d.bin", year, month, date)
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        var coordinationError: NSError?
+        var operation: Result<Void, Error>?
+        NSFileCoordinator().coordinate(writingItemAt: folder, options: [], error: &coordinationError) { directory in
+            operation = Result {
+                let destination = directory.appendingPathComponent(name)
+                let staging = directory.appendingPathComponent(UUID().uuidString)
+                let manager = FileManager.default
+                defer { try? manager.removeItem(at: staging) }
+                try data.write(to: staging, options: .atomic)
+                _ = try inspectBackup(Data(contentsOf: staging), password: backupPassword)
+                if manager.fileExists(atPath: destination.path) {
+                    _ = try manager.replaceItemAt(destination, withItemAt: staging)
+                } else {
+                    try manager.moveItem(at: staging, to: destination)
+                }
+                let managed = try manager.contentsOfDirectory(at: directory, includingPropertiesForKeys: [.isRegularFileKey])
+                    .filter {
+                        $0.lastPathComponent.range(of: #"^auto-[0-9]{4}-[0-9]{2}-[0-9]{2}\.bin$"#,
+                                                  options: .regularExpression) != nil &&
+                        (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
+                    }
+                    .sorted { $0.lastPathComponent > $1.lastPathComponent }
+                for old in managed.dropFirst(3) { try manager.removeItem(at: old) }
+            }
+        }
+        if let coordinationError { throw coordinationError }
+        guard let operation else { throw Failure.malformed }
+        try operation.get()
+    }
+
     func makeBackup(session: Session, applicationPassword: String, backupPassword: String) throws -> Data {
         let verified = try unlock(password: applicationPassword)
         guard verified.key == session.key, Self.validPassword(backupPassword),
@@ -135,7 +175,7 @@ actor LocalLibrary {
     }
 
     func restore(_ backup: Backup, selected ids: Set<UUID>, session: Session,
-                 applicationPassword: String) throws -> Session {
+                 applicationPassword: String, includeSettings: Bool = false) throws -> Session {
         let verified = try unlock(password: applicationPassword)
         guard verified.key == session.key, verified.snapshot == session.snapshot,
               verified.snapshot.privateDraft == nil, verified.snapshot.trainingDraft == nil else {
@@ -144,6 +184,13 @@ actor LocalLibrary {
         var updated = verified.snapshot
         let preview = previewRestore(backup, into: updated)
         guard ids.isSubset(of: Set(preview.selected.map(\.id))) else { throw Failure.staleSession }
+        if includeSettings {
+            guard updated.entries.isEmpty, (updated.items ?? []).isEmpty,
+                  preview.conflicts == 0, ids == Set(backup.library.entries.map(\.id)) else {
+                throw Failure.staleSession
+            }
+            return try save(backup.library, from: verified)
+        }
         let selected = preview.selected.filter { ids.contains($0.id) }
         let dependencies = Set(selected.flatMap { entry in
             ([entry] + (entry.revisions ?? [])).flatMap { $0.background.items + ($0.background.tagIDs ?? []) }

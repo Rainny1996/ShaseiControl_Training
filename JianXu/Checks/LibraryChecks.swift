@@ -214,11 +214,24 @@ import Foundation
         let preview = await clean.previewRestore(backup, into: initial.snapshot)
         let ids = Set(preview.selected.map(\.id))
         try check(!ids.isEmpty && ids.count == original.snapshot.entries.count, "clean preview missed records")
-        let restored = try await clean.restore(backup, selected: ids, session: initial, applicationPassword: cleanPassword)
+        let restored = try await clean.restore(backup, selected: ids, session: initial,
+                                               applicationPassword: cleanPassword, includeSettings: true)
         let reopened = try await clean.unlock(password: cleanPassword)
         let repeated = await clean.previewRestore(backup, into: reopened.snapshot)
-        try check(reopened.snapshot == restored.snapshot && repeated.selected.isEmpty &&
+        try check(reopened.snapshot == backup.library && reopened.snapshot == restored.snapshot && repeated.selected.isEmpty &&
                   repeated.identical == ids.count, "restore duplicated records or did not persist")
+        let folder = directory.appendingPathComponent("copies", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let manual = folder.appendingPathComponent("manual.bin")
+        try file.write(to: manual)
+        let dates = (0...3).map { Date(timeIntervalSince1970: 1_700_000_000 + Double($0) * 86_400) }
+        for date in dates + [dates[3]] {
+            try await clean.writeAutomaticBackup(session: reopened, applicationPassword: cleanPassword,
+                                                  backupPassword: backupPassword, folder: folder, date: date)
+        }
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
+        let manualCopy = try Data(contentsOf: manual)
+        try check(names.count == 4 && manualCopy == file, "rotation touched manual files or kept extra dates")
     }
 
     private static func verifyTraining(store: LocalLibrary, key: Data) async throws {

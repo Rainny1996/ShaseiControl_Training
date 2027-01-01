@@ -26,6 +26,7 @@ struct BackupView: View {
     @State private var backup: LocalLibrary.Backup?
     @State private var preview: LocalLibrary.RestorePreview?
     @State private var selected = Set<UUID>()
+    @State private var includeSettings = false
     @State private var message = ""
     @State private var busy = false
 
@@ -46,7 +47,12 @@ struct BackupView: View {
                             set: { if $0 { selected.insert(row.id) } else { selected.remove(row.id) } }
                         ))
                     }
-                    Button("恢复选中记录") { restore(backup) }.disabled(busy || selected.isEmpty)
+                    if session.snapshot.entries.isEmpty, (session.snapshot.items ?? []).isEmpty,
+                       preview.conflicts == 0, selected == Set(backup.library.entries.map(\.id)) {
+                        Toggle("同时恢复配置、语音偏好、物品和标签", isOn: $includeSettings)
+                    }
+                    Button("确认恢复") { restore(backup) }
+                        .disabled(busy || (selected.isEmpty && !includeSettings))
                 }
             }
             if !message.isEmpty { Text(message) }
@@ -81,6 +87,7 @@ struct BackupView: View {
         backup = nil
         preview = nil
         selected = []
+        includeSettings = false
         message = ""
         Task {
             defer { busy = false; backupPassword = "" }
@@ -104,7 +111,9 @@ struct BackupView: View {
             defer { busy = false; applicationPassword = "" }
             do {
                 restored(try await library.restore(backup, selected: selected, session: session,
-                                                   applicationPassword: applicationPassword))
+                                                   applicationPassword: applicationPassword,
+                                                   includeSettings: includeSettings &&
+                                                       selected == Set(backup.library.entries.map(\.id))))
                 self.backup = nil
                 preview = nil
                 message = "选中的记录已恢复。"

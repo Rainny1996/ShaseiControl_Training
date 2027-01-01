@@ -308,7 +308,11 @@ import AVFoundation
                                 let unlockedRevision = revision
                                 NavigationLink("加密备份与恢复") {
                                     BackupView(library: library, session: session) { updated in
-                                        if revision == unlockedRevision { self.session = updated }
+                                        if revision == unlockedRevision {
+                                            self.session = updated
+                                            configuration = updated.snapshot.configurationName
+                                            preferences = updated.snapshot.trainingPreferences ?? TrainingPreferences()
+                                        }
                                     }
                                 }
                             }

@@ -71,6 +71,7 @@ import Foundation
         try await verifyReminderDraft(store: restarted, key: reopened.key, password: newPassword)
         try await verifyJournal(store: restarted, key: reopened.key, password: newPassword)
         try await verifyBackup(store: restarted, password: newPassword)
+        try verifyAnalytics()
         print("PASS: onboarding, wrong credentials, reopen, snapshot consistency, demo isolation, recovery rotation")
     }
 
@@ -192,6 +193,27 @@ import Foundation
                   reopened.dueCue(after: 19.8, fallbackInterval: 30) == nil, "restart replay or plan change")
         let cleared = try await store.completeTraining(reopened, save: false, key: key)
         try check(cleared.snapshot.entries.count == 1, "demo entries leaked")
+    }
+
+    private static func verifyAnalytics() throws {
+        let lengths: [Double] = [120, 150, 180, 210, 240, 250, 210, 135, 320, 180]
+        let entries = lengths.enumerated().map { index, length in
+            let date = Date(timeIntervalSince1970: 1_700_000_000 + Double(index) * 86_400)
+            var training = TrainingTimeline(date: date, configuration: "Test", condition: .plain)
+            training.addElapsed(length)
+            let end = date.addingTimeInterval(length)
+            if index == 8 { training.interrupt(at: end); training.resume(at: end) }
+            if index != 7 { training.switchPhase() }
+            if index == 9 { training.describeStop(.early) }
+            training.finish(at: end, ending: index == 7 ? .marked : .ordinary)
+            return LibrarySnapshot.Entry(training: training)
+        }
+        let windows = TrainingAnalytics(entries: entries).windows()
+        let recent = TrainingAnalytics.values(windows.recent, round: 0)
+        let previous = TrainingAnalytics.values(windows.previous, round: 0)
+        try check(windows.recent.count == 5 && recent.count == 3 && previous.count == 5 &&
+                  TrainingAnalytics.median(recent) == 210 && TrainingAnalytics.median(previous) == 180,
+                  "analytics filled an excluded position or miscomputed a median")
     }
 
     private static func verifyBackup(store: LocalLibrary, password: String) async throws {

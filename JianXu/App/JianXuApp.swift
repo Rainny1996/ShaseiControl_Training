@@ -259,9 +259,7 @@ import AVFoundation
                 }
               case .analysis:
                 NavigationStack {
-                    ContentUnavailableView("暂无趋势", systemImage: "chart.xyaxis.line",
-                                           description: Text("积累训练记录后查看。"))
-                        .navigationTitle("分析")
+                    AnalyticsView(entries: snapshot?.entries ?? [])
                         .toolbar { lockButton }
                 }
               case .settings:

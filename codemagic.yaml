@@ -12,7 +12,7 @@ workflows:
           set -euo pipefail
           export RUNNER_TEMP="$CM_BUILD_DIR/.jianxu-ci"
           mkdir -p "$RUNNER_TEMP"
-          xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift App/TrainingTimeline.swift App/AdaptiveReminder.swift App/Journal.swift Checks/LibraryChecks.swift Checks/JournalChecks.swift -o "$RUNNER_TEMP/jianxu-checks"
+          xcrun --sdk macosx swiftc -parse-as-library App/CredentialCipher.swift App/LocalLibrary.swift App/TrainingTimeline.swift App/AdaptiveReminder.swift App/Journal.swift App/TrainingAnalytics.swift Checks/LibraryChecks.swift Checks/JournalChecks.swift -o "$RUNNER_TEMP/jianxu-checks"
           "$RUNNER_TEMP/jianxu-checks"
       - name: Generate project
         working_directory: JianXu

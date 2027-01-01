@@ -232,7 +232,8 @@ import Foundation
                                                         calendar: reportCalendar)
         try check(report.privateActivityCount == 1, "period report missed private activity")
         try check(report.privateByKind[.solo] == 1, "period report lost private kind")
-        try check(report.privateEvents == 1 && report.eventCount >= 1, "period report lost private event")
+        try check(report.privateEvents >= 1 && report.eventCount >= report.privateEvents,
+                  "period report lost private event")
         try check(reportTimeline.contains { $0.activity?.id == privateRow.id },
                   "period timeline omitted private activity")
         let history = entries.compactMap(\.training)

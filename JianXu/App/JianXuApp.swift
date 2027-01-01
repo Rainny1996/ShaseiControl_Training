@@ -14,6 +14,10 @@ import AVFoundation
     @AppStorage("jianxu.auth.retryAfter") private var retryAfter = 0.0
 
     @State private var library = LocalLibrary()
+    @AppStorage("automaticBackupBookmark") private var automaticBackupBookmark = Data()
+    @State private var automaticBackupPassword = ""
+    @State private var automaticBackupStatus = ""
+    @State private var automaticBackupTask: Task<Void, Never>?
     @State private var exists: Bool?
     @State private var session: LocalLibrary.Session?
     @State private var demo: LibrarySnapshot?
@@ -105,6 +109,15 @@ import AVFoundation
                 if unlocked, !activeTraining, !timingPrivate,
                    lastInteraction.duration(to: ContinuousClock().now) >= .seconds(60) { lock() }
             }
+        }
+        .onChange(of: session?.snapshot) { old, new in
+            guard var new else { return }
+            var previous = old
+            previous?.trainingDraft = nil
+            previous?.privateDraft = nil
+            new.trainingDraft = nil
+            new.privateDraft = nil
+            if previous != new { queueAutomaticBackup() }
         }
         .onChange(of: phase) { _, next in
             if next != .active { voice.stop() }
@@ -307,7 +320,19 @@ import AVFoundation
                             if demo == nil, let session {
                                 let unlockedRevision = revision
                                 NavigationLink("加密备份与恢复") {
-                                    BackupView(library: library, session: session) { updated in
+                                    BackupView(library: library, session: session,
+                                               bookmark: $automaticBackupBookmark,
+                                               autoStatus: automaticBackupStatus,
+                                               enableAutomatic: { password in
+                                                   guard revision == unlockedRevision else { return }
+                                                   automaticBackupPassword = password
+                                                   queueAutomaticBackup()
+                                               },
+                                               disableAutomatic: {
+                                                   automaticBackupPassword = ""
+                                                   automaticBackupTask?.cancel()
+                                                   automaticBackupStatus = ""
+                                               }) { updated in
                                         if revision == unlockedRevision {
                                             self.session = updated
                                             configuration = updated.snapshot.configurationName
@@ -699,7 +724,34 @@ import AVFoundation
         message = ""
     }
 
+    private func queueAutomaticBackup() {
+        guard let session, !automaticBackupBookmark.isEmpty else { return }
+        guard !automaticBackupPassword.isEmpty else {
+            automaticBackupStatus = "待备份。请在加密备份页面验证本次会话。"
+            return
+        }
+        automaticBackupTask?.cancel()
+        let bookmark = automaticBackupBookmark
+        let password = automaticBackupPassword
+        let request = revision
+        automaticBackupTask = Task {
+            do {
+                try await Task.sleep(for: .milliseconds(500))
+                try await library.writeAuthorizedAutomaticBackup(session: session, password: password, bookmark: bookmark)
+                guard !Task.isCancelled, revision == request else { return }
+                automaticBackupStatus = "已核验自动备份 · " + Date().formatted()
+            } catch {
+                guard !Task.isCancelled, revision == request else { return }
+                automaticBackupStatus = "待备份。请核对目录授权，或手动导出。"
+            }
+        }
+    }
+
     private func lock() {
+        automaticBackupTask?.cancel()
+        automaticBackupTask = nil
+        automaticBackupPassword = ""
+        automaticBackupStatus = ""
         if demo == nil, case .live(let draft, _) = journal, draft.running {
             returnToPrivateTimer = draft.id
         }

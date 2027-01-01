@@ -232,6 +232,18 @@ import Foundation
         let names = try FileManager.default.contentsOfDirectory(atPath: folder.path)
         let manualCopy = try Data(contentsOf: manual)
         try check(names.count == 4 && manualCopy == file, "rotation touched manual files or kept extra dates")
+        if let owner = reopened.snapshot.entries.first(where: { $0.standalone == nil && !$0.events.isEmpty }) {
+            let kept = try await clean.applyJournal(.remove(owner.id, keepEvents: true), key: reopened.key)
+            let preview = await clean.previewRestore(backup, into: kept.snapshot)
+            try check(preview.reconnected[owner.id] == Set(owner.events.map(\.id)), "retained events were not linked in preview")
+            let merged = try await clean.restore(backup, selected: [owner.id], session: kept,
+                                                  applicationPassword: cleanPassword)
+            try check(merged.snapshot.entries.filter { $0.id == owner.id }.count == 1 &&
+                      merged.snapshot.timeline.count == reopened.snapshot.timeline.count,
+                      "restore duplicated a retained event")
+        } else {
+            throw CheckFailure.expectation("missing linked event fixture")
+        }
     }
 
     private static func verifyTraining(store: LocalLibrary, key: Data) async throws {

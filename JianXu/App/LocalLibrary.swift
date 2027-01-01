@@ -66,10 +66,34 @@ actor LocalLibrary {
 
     private static let backupLimit = 64 * 1024 * 1024
 
+    struct BackupLocation: Codable, Sendable {
+        let bookmark: Data
+        let directoryID: UUID
+        var name: String { "JianXu-" + directoryID.uuidString }
+    }
+
     func writeAutomaticBackup(session: Session, applicationPassword: String, backupPassword: String,
                               folder: URL, date: Date = Date()) throws {
         let data = try makeBackup(session: session, applicationPassword: applicationPassword,
                                   backupPassword: backupPassword)
+        try rotateBackup(data, backupPassword: backupPassword, folder: folder, date: date)
+    }
+
+    func writeAuthorizedAutomaticBackup(session: Session, password: String, bookmark: Data) throws {
+        let latest = try open(read().snapshot, key: session.key)
+        var stale = false
+        let location = try JSONDecoder().decode(BackupLocation.self, from: bookmark)
+        let folder = try URL(resolvingBookmarkData: location.bookmark, options: .withoutUI,
+                             relativeTo: nil, bookmarkDataIsStale: &stale)
+        guard !stale else { throw Failure.staleSession }
+        let scoped = folder.startAccessingSecurityScopedResource()
+        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+        let data = try encodeBackup(latest, password: password)
+        try rotateBackup(data, backupPassword: password,
+                         folder: folder.appendingPathComponent(location.name, isDirectory: true), date: Date())
+    }
+
+    private func rotateBackup(_ data: Data, backupPassword: String, folder: URL, date: Date) throws {
         let calendar = Calendar(identifier: .gregorian)
         let day = calendar.dateComponents([.year, .month, .day], from: date)
         guard let year = day.year, let month = day.month, let date = day.day else { throw Failure.malformed }
@@ -112,11 +136,15 @@ actor LocalLibrary {
               backupPassword.utf8.count >= 12, backupPassword != applicationPassword else {
             throw Failure.invalidPassword
         }
-        var snapshot = verified.snapshot
+        return try encodeBackup(verified.snapshot, password: backupPassword)
+    }
+
+    private func encodeBackup(_ source: LibrarySnapshot, password: String) throws -> Data {
+        var snapshot = source
         snapshot.trainingDraft = nil
         snapshot.privateDraft = nil
         let data = try CredentialCipher.seal(
-            Backup(format: "com.jianxu.backup", version: 1, library: snapshot), password: backupPassword)
+            Backup(format: "com.jianxu.backup", version: 1, library: snapshot), password: password)
         guard data.count <= Self.backupLimit else { throw Failure.malformed }
         return data
     }
@@ -141,6 +169,7 @@ actor LocalLibrary {
         let identical: Int
         let conflicts: Int
         let items: [JournalItem]
+        let reconnected: [UUID: Set<UUID>]
     }
 
     func previewRestore(_ backup: Backup, into snapshot: LibrarySnapshot) -> RestorePreview {
@@ -152,6 +181,7 @@ actor LocalLibrary {
         var conflicts = 0
         var needed = Set<UUID>()
         var selected: [LibrarySnapshot.Entry] = []
+        var reconnected: [UUID: Set<UUID>] = [:]
         for entry in backup.library.entries {
             if local[entry.id] == entry {
                 identical += 1
@@ -159,7 +189,21 @@ actor LocalLibrary {
             }
             let backgrounds = ([entry] + (entry.revisions ?? [])).map(\.background)
             let references = backgrounds.flatMap { $0.items + ($0.tagIDs ?? []) }
-            guard local[entry.id] == nil, !entry.events.contains(where: { eventIDs.contains($0.id) }),
+            let overlaps = entry.events.filter { eventIDs.contains($0.id) }
+            var candidate = entry
+            guard local[entry.id] == nil, overlaps.allSatisfy({ event in
+                      guard let retained = local[event.id]?.standalone, retained.source == event.source,
+                            entry.standalone == nil else { return false }
+                      if let index = candidate.activity?.events.firstIndex(where: { $0.id == event.id }) {
+                          candidate.activity?.events[index].moment = retained.moment
+                      } else if var timeline = candidate.training {
+                          var review = timeline.resolvedReview
+                          review.event?.moment = retained.moment
+                          timeline.updateReview(review)
+                          candidate.training = timeline
+                      }
+                      return true
+                  }), candidate.activity?.validation == nil,
                   references.allSatisfy({ id in
                       guard let item = backupItems[id] else { return false }
                       return localItems[id].map { $0 == item } ?? true
@@ -168,10 +212,12 @@ actor LocalLibrary {
                 continue
             }
             needed.formUnion(references)
-            selected.append(entry)
+            selected.append(candidate)
+            if !overlaps.isEmpty { reconnected[entry.id] = Set(overlaps.map(\.id)) }
         }
         return RestorePreview(selected: selected, identical: identical, conflicts: conflicts,
-                              items: needed.compactMap { localItems[$0] == nil ? backupItems[$0] : nil })
+                              items: needed.compactMap { localItems[$0] == nil ? backupItems[$0] : nil },
+                              reconnected: reconnected)
     }
 
     func restore(_ backup: Backup, selected ids: Set<UUID>, session: Session,
@@ -195,7 +241,11 @@ actor LocalLibrary {
         let dependencies = Set(selected.flatMap { entry in
             ([entry] + (entry.revisions ?? [])).flatMap { $0.background.items + ($0.background.tagIDs ?? []) }
         })
-        for entry in selected { try updated.storeEntry(entry) }
+        for entry in selected {
+            let linked = preview.reconnected[entry.id] ?? []
+            updated.entries.removeAll { linked.contains($0.id) && $0.standalone != nil }
+            try updated.storeEntry(entry)
+        }
         let newItems = preview.items.filter { dependencies.contains($0.id) }
         if !newItems.isEmpty { updated.items = (updated.items ?? []) + newItems }
         return try save(updated, from: verified)

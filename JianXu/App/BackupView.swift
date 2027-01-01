@@ -17,11 +17,16 @@ private struct BackupDocument: FileDocument {
 struct BackupView: View {
     let library: LocalLibrary
     let session: LocalLibrary.Session
+    @Binding var bookmark: Data
+    let autoStatus: String
+    let enableAutomatic: (String) -> Void
+    let disableAutomatic: () -> Void
     let restored: (LocalLibrary.Session) -> Void
     @State private var applicationPassword = ""
     @State private var backupPassword = ""
     @State private var exporting = false
     @State private var importing = false
+    @State private var choosingFolder = false
     @State private var document: BackupDocument?
     @State private var backup: LocalLibrary.Backup?
     @State private var preview: LocalLibrary.RestorePreview?
@@ -38,6 +43,15 @@ struct BackupView: View {
                 Button("验证并导出备份") { export() }.disabled(busy)
                 Button("选择备份并预览") { importing = true }.disabled(busy || backupPassword.isEmpty)
             }
+            Section("自动备份") {
+                Button(bookmark.isEmpty ? "选择备份目录" : "重新选择备份目录") { choosingFolder = true }
+                    .disabled(busy)
+                if !bookmark.isEmpty {
+                    Button("验证并启用本次会话的自动备份") { authorizeAutomatic() }.disabled(busy)
+                    Button("关闭自动备份") { disableAutomatic(); bookmark = Data() }.disabled(busy)
+                    if !autoStatus.isEmpty { Text(autoStatus) }
+                }
+            }
             if let preview, let backup {
                 Section("恢复预览") {
                     Text("相同 \(preview.identical) 条 · 冲突 \(preview.conflicts) 条 · 可恢复 \(preview.selected.count) 条")
@@ -46,6 +60,10 @@ struct BackupView: View {
                             get: { selected.contains(row.id) },
                             set: { if $0 { selected.insert(row.id) } else { selected.remove(row.id) } }
                         ))
+                        if let events = preview.reconnected[row.id] {
+                            Text("恢复后将重新关联 \(events.count) 条独立事件，保留本机修正后的时间。")
+                                .font(.footnote)
+                        }
                     }
                     if session.snapshot.entries.isEmpty, (session.snapshot.items ?? []).isEmpty,
                        preview.conflicts == 0, selected == Set(backup.library.entries.map(\.id)) {
@@ -58,6 +76,21 @@ struct BackupView: View {
             if !message.isEmpty { Text(message) }
         }
         .navigationTitle("加密备份与恢复")
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder], allowsMultipleSelection: false) { result in
+            do {
+                guard let root = try result.get().first else { return }
+                let access = root.startAccessingSecurityScopedResource()
+                defer { if access { root.stopAccessingSecurityScopedResource() } }
+                let location = LocalLibrary.BackupLocation(bookmark: try root.bookmarkData(options: .minimalBookmark),
+                                                           directoryID: UUID())
+                let directory = root.appendingPathComponent(location.name, isDirectory: true)
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+                let saved = try JSONEncoder().encode(location)
+                disableAutomatic()
+                bookmark = saved
+                message = "目录已选择。请输入密码启用本次会话。"
+            } catch { message = "无法使用所选目录。" }
+        }
         .fileExporter(isPresented: $exporting, document: document, contentType: .data, defaultFilename: "JianXu-backup") { result in
             document = nil
             if case .success = result { message = "备份已导出。" }
@@ -79,6 +112,18 @@ struct BackupView: View {
                 document = BackupDocument(data: data)
                 exporting = true
             } catch { message = "无法生成备份，请核对应用密码与独立备份密码。" }
+        }
+    }
+
+    private func authorizeAutomatic() {
+        busy = true
+        Task {
+            defer { busy = false; applicationPassword = ""; backupPassword = "" }
+            do {
+                _ = try await library.makeBackup(session: session, applicationPassword: applicationPassword,
+                                                 backupPassword: backupPassword)
+                enableAutomatic(backupPassword)
+            } catch { message = "无法验证，请核对应用密码与独立备份密码。" }
         }
     }
 

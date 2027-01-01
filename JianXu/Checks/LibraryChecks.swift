@@ -220,16 +220,21 @@ import Foundation
         try check(TrainingAnalytics.percentageChange(from: 0, to: 210) == nil &&
                   TrainingAnalytics.percentageChange(from: .infinity, to: 210) == nil,
                   "analytics exposed a percentage for an invalid zero or non-finite baseline")
-        let reportDate = Date(timeIntervalSince1970: 1_700_000_000)
+        var reportCalendar = Calendar(identifier: .gregorian)
+        reportCalendar.timeZone = TimeZone(secondsFromGMT: 0)!
+        let reportDate = reportCalendar.date(from: DateComponents(year: 2024, month: 1, day: 3, hour: 12))!
         var privateRow = PrivateActivity(kind: .solo, live: false, at: reportDate)
         privateRow.appendEvent(at: JournalMoment(reportDate))
         let reportEntries = entries + [LibrarySnapshot.Entry(activity: privateRow)]
-        let report = TrainingAnalytics.report(entries: reportEntries, period: .week, now: reportDate)
-        let reportTimeline = TrainingAnalytics.timeline(entries: reportEntries, period: .week, now: reportDate)
-        try check(report.privateActivityCount == 1 && report.privateByKind[.solo] == 1 &&
-                  report.privateEvents == 1 && report.eventCount >= 1 &&
-                  reportTimeline.contains { $0.activity?.id == privateRow.id },
-                  "period report mixed private activity or lost timeline ordering")
+        let report = TrainingAnalytics.report(entries: reportEntries, period: .week, now: reportDate,
+                                              calendar: reportCalendar)
+        let reportTimeline = TrainingAnalytics.timeline(entries: reportEntries, period: .week, now: reportDate,
+                                                        calendar: reportCalendar)
+        try check(report.privateActivityCount == 1, "period report missed private activity")
+        try check(report.privateByKind[.solo] == 1, "period report lost private kind")
+        try check(report.privateEvents == 1 && report.eventCount >= 1, "period report lost private event")
+        try check(reportTimeline.contains { $0.activity?.id == privateRow.id },
+                  "period timeline omitted private activity")
         let history = entries.compactMap(\.training)
         if let newest = history.last {
             try check(TrainingAnalytics.previousMatch(for: newest, in: history)?.id == history[6].id,

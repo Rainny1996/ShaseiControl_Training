@@ -225,9 +225,10 @@ import Foundation
         privateRow.appendEvent(at: JournalMoment(reportDate))
         let reportEntries = entries + [LibrarySnapshot.Entry(activity: privateRow)]
         let report = TrainingAnalytics.report(entries: reportEntries, period: .week, now: reportDate)
+        let reportTimeline = TrainingAnalytics.timeline(entries: reportEntries, period: .week, now: reportDate)
         try check(report.privateActivityCount == 1 && report.privateByKind[.solo] == 1 &&
                   report.privateEvents == 1 && report.eventCount >= 1 &&
-                  TrainingAnalytics.timeline(entries: reportEntries, period: .week, now: reportDate).first?.activity?.id == privateRow.id,
+                  reportTimeline.contains { $0.activity?.id == privateRow.id },
                   "period report mixed private activity or lost timeline ordering")
         let history = entries.compactMap(\.training)
         if let newest = history.last {

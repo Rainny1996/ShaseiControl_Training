@@ -1,12 +1,6 @@
 import Foundation
 import UIKit
 
-struct WeeklyPlan: Codable, Equatable, Sendable {
-    var sessions = 3
-    var minutes = 15
-    var preferredDays: Set<Int> = []
-}
-
 struct KnowledgeResource: Identifiable, Sendable {
     let id: String
     let title: String

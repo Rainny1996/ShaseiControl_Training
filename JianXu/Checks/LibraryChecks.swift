@@ -214,6 +214,12 @@ import Foundation
         try check(windows.recent.count == 5 && recent.count == 3 && previous.count == 5 &&
                   TrainingAnalytics.median(recent) == 210 && TrainingAnalytics.median(previous) == 180,
                   "analytics filled an excluded position or miscomputed a median")
+        let percentage = TrainingAnalytics.percentageChange(from: 180, to: 210)
+        try check(percentage.map { abs($0 - (100.0 / 6.0)) < 0.0000001 } == true,
+                  "analytics miscomputed a relative percentage")
+        try check(TrainingAnalytics.percentageChange(from: 0, to: 210) == nil &&
+                  TrainingAnalytics.percentageChange(from: .infinity, to: 210) == nil,
+                  "analytics exposed a percentage for an invalid zero or non-finite baseline")
         let history = entries.compactMap(\.training)
         if let newest = history.last {
             try check(TrainingAnalytics.previousMatch(for: newest, in: history)?.id == history[6].id,

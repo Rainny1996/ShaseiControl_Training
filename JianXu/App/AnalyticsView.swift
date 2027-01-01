@@ -119,6 +119,12 @@ struct AnalyticsView: View {
                let a = TrainingAnalytics.median(current), let b = TrainingAnalytics.median(earlier) {
                 Text("近期 \(TrainingScreen.duration(a)) · 前组 \(TrainingScreen.duration(b))")
                 Text("差值 \((a - b).formatted(.number.precision(.fractionLength(0...1)))) 秒")
+                if let percentage = TrainingAnalytics.percentageChange(from: b, to: a) {
+                    Text("相对前组 \(percentage.formatted(.number.precision(.fractionLength(0...1))))%")
+                } else {
+                    Text("相对前组：前组中位数为 0，无法计算百分比")
+                        .foregroundStyle(.secondary)
+                }
             } else {
                 Text("每组需满 \(windowSize) 场，且各有至少 3 条有效样本，才显示差值。")
                     .foregroundStyle(.secondary)

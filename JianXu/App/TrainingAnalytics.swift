@@ -38,6 +38,13 @@ struct TrainingAnalytics {
         return (sorted[(sorted.count - 1) / 2] + sorted[sorted.count / 2]) / 2
     }
 
+    /// Returns the change from the previous value as a percentage.
+    /// A zero previous value has no meaningful percentage representation.
+    static func percentageChange(from previous: Double, to current: Double) -> Double? {
+        guard previous.isFinite, current.isFinite, previous != 0 else { return nil }
+        return (current - previous) / abs(previous) * 100
+    }
+
     static func values(_ sessions: [TrainingTimeline], round: Int) -> [Double] {
         sessions.compactMap { exclusion($0, round: round) == nil ? $0.rounds[round].practice : nil }
     }
